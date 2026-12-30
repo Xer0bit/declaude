@@ -184,6 +184,18 @@ TRAILER = re.compile(r"^\s*co-authored-by:.*(claude|anthropic)", re.I | re.M)
 GENERATED = re.compile(r"generated with.*claude", re.I)
 
 
+def _adds_credit(ps):
+    """Would these project settings make Claude Code add its credit line?"""
+    if "attribution" in ps:
+        a = ps["attribution"]
+        if a is False:
+            return False
+        if isinstance(a, dict):
+            return a.get("commit", None) != "" or a.get("pr", None) != ""      # a missing key means the default credit text
+        return True
+    return ps.get("includeCoAuthoredBy") is True
+
+
 def attribution_state(cwds=None):
     s = _json(M.global_settings_path())
     a = s.get("attribution")
@@ -194,12 +206,19 @@ def attribution_state(cwds=None):
     else:
         mode = "custom"
     overrides = []
+    gpath = os.path.realpath(M.global_settings_path())
     for cwd in (cwds if cwds is not None else known_projects()):
-        for name in ("settings.json", "settings.local.json"):
+        # Claude Code reads the private local file first, then the shared one. The effective setting is the first that says anything.
+        # A project rooted at the home folder has .claude/settings.json == your global file: that is not an override of itself.
+        for name in ("settings.local.json", "settings.json"):
             p = Path(cwd) / ".claude" / name
-            ps = _json(p) if p.exists() else {}
-            if "attribution" in ps or ps.get("includeCoAuthoredBy") is True:
-                overrides.append({"cwd": cwd, "file": name, "attribution": ps.get("attribution"), "includeCoAuthoredBy": ps.get("includeCoAuthoredBy")})
+            if not p.exists() or os.path.realpath(p) == gpath:
+                continue
+            ps = _json(p)
+            if "attribution" in ps or ps.get("includeCoAuthoredBy") is not None:
+                if _adds_credit(ps):
+                    overrides.append({"cwd": cwd, "file": name, "attribution": ps.get("attribution"), "includeCoAuthoredBy": ps.get("includeCoAuthoredBy")})
+                break
     return {"mode": mode, "raw": a, "commit": (a or {}).get("commit") if isinstance(a, dict) else "",
             "pr": (a or {}).get("pr") if isinstance(a, dict) else "", "include_git_instructions": s.get("includeGitInstructions", True),
             "legacy_include_coauthored": s.get("includeCoAuthoredBy"), "project_overrides": overrides}
@@ -264,6 +283,17 @@ def _hook_path(repo):
     return Path(r.stdout.strip())
 
 
+def hook_blocked(repo):
+    """Why DeClaude will not touch this repository's hooks, or None. A hooks folder inside the working tree (husky and
+    similar via core.hooksPath) belongs to the project and is often tracked, so DeClaude never writes there."""
+    p = _hook_path(repo)
+    gitdir = _git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    if not gitdir or not os.path.realpath(p).startswith(os.path.realpath(gitdir) + os.sep):
+        hp = _git(repo, "config", "--get", "core.hooksPath").stdout.strip()
+        return f"uses a shared hooks folder ({hp or 'outside .git'}), which belongs to the project"
+    return None
+
+
 def hook_status(repo):
     p = _hook_path(repo)
     ours = p.exists() and HOOK_MARK in p.read_text(errors="ignore")
@@ -277,6 +307,9 @@ def _check_repo(repo):
 
 def install_hook(repo):
     _check_repo(repo)
+    why = hook_blocked(repo)
+    if why:
+        raise ValueError(f"not changed: this repository {why}")
     p = _hook_path(repo)
     p.parent.mkdir(parents=True, exist_ok=True)
     if p.exists() and HOOK_MARK not in p.read_text(errors="ignore"):
@@ -291,6 +324,9 @@ def install_hook(repo):
 
 def remove_hook(repo):
     _check_repo(repo)
+    why = hook_blocked(repo)
+    if why:
+        raise ValueError(f"not changed: this repository {why}")
     p = _hook_path(repo)
     if p.exists() and HOOK_MARK in p.read_text(errors="ignore"):
         p.unlink()
@@ -321,9 +357,21 @@ def audit_repos(limit=500):
         ident = " ".join(_git(top, "config", k).stdout.strip() for k in ("user.name", "user.email"))
         h = hook_status(top)
         out.append({"repo": top, "commits": n, "coauthor": co, "generated": gen, "authored": authored, "samples": samples,
-                    "identity_is_claude": bool(GIT_BOT.search(ident)), "hook": h["installed"], "hook_chained": h["chained"]})
+                    "identity_is_claude": bool(GIT_BOT.search(ident)), "hook": h["installed"], "hook_chained": h["chained"], "hook_blocked": hook_blocked(top)})
     out.sort(key=lambda r: -(r["coauthor"] + r["generated"] + r["authored"]))
     return out
+
+
+def hook_all(enable=True):
+    """Guard (or unguard) every repository, one by one. A repository that cannot be changed is skipped and reported, never forced."""
+    done, skipped = 0, []
+    for r in repos():
+        try:
+            (install_hook if enable else remove_hook)(r); done += 1
+        except ValueError as e:
+            skipped.append({"repo": r, "reason": str(e).replace("not changed: ", "")})
+    return {"ok": True, "repos": done, "skipped": skipped,
+            "note": f"{done} repositor{'y' if done == 1 else 'ies'} {'guarded' if enable else 'unguarded'}" + (f", {len(skipped)} skipped (they use a hooks folder inside the project)" if skipped else "")}
 
 
 def rewrite_command(repo):

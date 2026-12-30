@@ -1,0 +1,16 @@
+DeClaude for Debian and Ubuntu
+==============================
+
+Open "DeClaude" from the application menu, or run:  declaude app
+
+The window starts its own background service when needed. To have the service start at every login instead:
+
+    systemctl --user enable --now declaude
+
+To start Claude Desktop protected, use "Claude (guarded)" in the menu, or:  declaude run --sandbox
+Quit Claude Desktop first: it is single-instance, and a second launch hands off to the unprotected copy.
+
+The firewall uses `sudo -n nft`, so the user needs passwordless sudo for nft. Nothing is changed on your system until you
+press a button in the app.
+
+Requirements: Python 3 with PyGObject, GTK 4, libadwaita 1.5 or newer (Ubuntu 24.04 and later), nftables, git.

@@ -215,14 +215,10 @@ class Daemon:
         if op == "style_write": return GV.write_style(b["name"], b.get("description", ""), b["body"], bool(b.get("keep_coding", True)))
         if op == "style_delete": return GV.delete_style(b["file"])
         if op == "style_active": return GV.set_active_style(b.get("name"))
-        if op == "attribution": return GV.set_attribution(b["mode"], b.get("commit", ""), b.get("pr", ""))
+        if op == "attribution": return GV.set_attribution(b["mode"], b.get("commit", ""), b.get("pr", ""), b.get("cwd"))
         if op == "hook_install": return GV.install_hook(b["repo"])
         if op == "hook_remove": return GV.remove_hook(b["repo"])
-        if op == "hook_all":
-            done = 0
-            for r in GV.repos():
-                (GV.install_hook if b.get("enable", True) else GV.remove_hook)(r); done += 1
-            return {"ok": True, "repos": done}
+        if op == "hook_all": return GV.hook_all(bool(b.get("enable", True)))
         if op == "skill_set": return GV.set_skill(b["name"], b["state"])
         if op == "plugin_set": return GV.set_plugin(b["id"], bool(b["enabled"]))
         if op == "mcp_add": return GV.mcp_add(b["spec"])

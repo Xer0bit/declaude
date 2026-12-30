@@ -283,7 +283,9 @@ class GovUI:
             else: self.gdo("attribution", "Attribution updated", mode=m)
         cb.connect("notify::selected", on_mode); ag.add(cb)
         for ov in A["project_overrides"]:
-            r = Adw.ActionRow(title=esc(f"{short(ov['cwd'])} overrides this"), subtitle=esc(f"{ov['file']} sets its own attribution, so credit can still appear there. Edit that file to change it."), subtitle_lines=3); r.add_suffix(pill("override", "warn")); ag.add(r)
+            r = Adw.ActionRow(title=esc(f"{short(ov['cwd'])} overrides this"), subtitle=esc(f"{ov['file']} sets its own attribution, so credit can still appear there. DeClaude can override it with a private setting that is not committed."), subtitle_lines=3)
+            r.add_suffix(pill("override", "warn"))
+            r.add_suffix(text_btn("Turn it off here", lambda ov=ov: self.gdo("attribution", "Credit line turned off for this project", mode="removed", cwd=ov["cwd"]))); ag.add(r)
         b.append(ag)
         tot = sum(r["coauthor"] + r["generated"] + r["authored"] for r in audit)
         hg = Adw.PreferencesGroup(title="WHERE IT ALREADY HAPPENED", description=f"Your last 500 commits in each project repository. {tot} carry Claude credit. Nothing here changes any repository.")
@@ -292,8 +294,12 @@ class GovUI:
             bits = [f"{r_['coauthor']} co-author trailers", f"{r_['generated']} “generated with” lines", f"{r_['authored']} authored as Claude"] if n else ["no Claude credit in recent commits"]
             r = Adw.ActionRow(title=esc(short(r_["repo"])), subtitle=esc(" · ".join(bits) + f" · of {r_['commits']} commits"), subtitle_lines=2)
             r.add_suffix(pill(f"{n} credited" if n else "clean", "high" if n else "ok"))
-            r.add_suffix(pill("guard on", "run") if r_["hook"] else pill("guard off", "off"))
-            r.add_suffix(text_btn("Remove guard" if r_["hook"] else "Add guard", lambda r_=r_: self.gdo("hook_remove" if r_["hook"] else "hook_install", "Updated", repo=r_["repo"])))
+            if r_.get("hook_blocked"):
+                r.set_subtitle(esc(" · ".join(bits) + f" · of {r_['commits']} commits\nCannot be guarded: it " + r_["hook_blocked"] + ". DeClaude leaves it alone."))
+                r.add_suffix(pill("can't guard", "warn"))
+            else:
+                r.add_suffix(pill("guard on", "run") if r_["hook"] else pill("guard off", "off"))
+                r.add_suffix(text_btn("Remove guard" if r_["hook"] else "Add guard", lambda r_=r_: self.gdo("hook_remove" if r_["hook"] else "hook_install", "Updated", repo=r_["repo"])))
             hg.add(r)
         ga = Adw.ActionRow(title="Guard every repository", subtitle="Installs a commit-msg hook that strips Claude credit from every new commit, and runs your own hook afterwards. `git commit --no-verify` skips hooks.", subtitle_lines=3)
         ga.add_suffix(gloss("guard")); ga.add_suffix(text_btn("Guard all", lambda: self.confirm("Guard every repository?", "Adds a small commit-msg hook to each repository's .git/hooks. An existing hook is kept and still runs. You can remove the guard at any time.", "Guard all", lambda: self.gdo("hook_all", "Repositories guarded", enable=True), destructive=False), "suggested-action")); hg.add(ga)

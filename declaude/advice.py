@@ -48,13 +48,14 @@ def recommend(data, mg, state=None):
     pend = mg.get("pending") or {}
     if pend.get("prefs") or pend.get("clear"):
         n = len(pend.get("prefs", [])) + len(pend.get("clear", []))
-        add("pending", "medium", f"{n} change{'s' if n != 1 else ''} are waiting for a restart",
+        add("pending", "medium", f"{n} change{'s are' if n != 1 else ' is'} waiting for a restart",
             "Claude Desktop only accepts some changes while it is closed, so they are queued.", "Restart now", [{"restart": True}], one_click=False)
 
     # ---- permissions
     if ds.get("bypass_opted_in") or (ds and not st.get("bypass_disabled") and ds.get("bypass_accounts")):
         acts = []
-        if ds.get("bypass_opted_in"):
+        queued = any(isinstance(x, dict) and x.get("revoke_bypass") for x in (mg.get("pending") or {}).get("prefs", []))     # already waiting for a restart
+        if ds.get("bypass_opted_in") and not queued:
             acts.append({"post": "/api/manage", "body": {"a": "pref", "op": {"revoke_bypass": True}}})
         if not st.get("bypass_disabled"):
             acts.append({"post": "/api/manage", "body": {"a": "settings", "op": {"op": "bypass_disabled", "value": True}}})
@@ -70,7 +71,7 @@ def recommend(data, mg, state=None):
             "By default Claude Code adds \"Co-Authored-By: Claude\" to commits and a credit line to pull requests.", "Remove the credit",
             _gov(gv, [("attribution", {"mode": "removed"})]), group="own")
     audit = gv.get("audit") or []
-    unguarded = [r for r in audit if not r.get("hook")]
+    unguarded = [r for r in audit if not r.get("hook") and not r.get("hook_blocked")]
     credited = sum(r.get("coauthor", 0) + r.get("generated", 0) + r.get("authored", 0) for r in audit)
     repos_with = sum(1 for r in audit if r.get("coauthor", 0) + r.get("generated", 0) + r.get("authored", 0))
     if unguarded:
@@ -83,8 +84,11 @@ def recommend(data, mg, state=None):
             "They are already in your history. Removing them rewrites history, so DeClaude only shows you the command.", "Show me", [{"goto": "ownership"}], one_click=False, group="own")
     over = attr.get("project_overrides") or []
     if over:
-        add("overrides", "medium", f"{len(over)} project{'s override' if len(over) != 1 else ' overrides'} your credit setting",
-            "A project's own settings file can switch Claude's credit line back on, even after you turned it off everywhere else.", "See which", [{"goto": "ownership"}], one_click=False, group="own")
+        n = len(over)
+        add("overrides", "medium", f"{n} project{'s override' if n != 1 else ' overrides'} your credit setting",
+            "A project's own settings file can switch Claude's credit line back on, even after you turned it off everywhere else. "
+            "DeClaude can override it with a private setting that is not committed to the project.", "Turn it off there",
+            [{"post": "/api/manage", "body": {"a": "gov", "op": "attribution", "mode": "removed", "cwd": o["cwd"]}} for o in over], group="own")
     blocks = (gv.get("instructions") or {}).get("blocks") or {}
     if gv and not blocks.get("authorship"):
         add("authorship-rule", "low", "Tell Claude your work is yours",

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Claude (guarded)
+Comment=Claude Desktop inside DeClaude: proxy, firewall, masked identity
+Exec=declaude run --sandbox
+Icon=dev.declaude.App
+Terminal=false
+Categories=Utility;

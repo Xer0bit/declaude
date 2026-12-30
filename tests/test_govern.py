@@ -194,3 +194,62 @@ def test_switches_write_env_and_settings_and_clean_up(env):
             G.set_cleanup_days(bad)
     with pytest.raises(ValueError):
         G.set_switch("rm-rf", True)
+
+
+# ---------------------------------------------------------------- hooks must never write into a project's working tree
+def test_hook_refuses_a_hooks_folder_inside_the_project(env):
+    r = mkrepo(env.proj)
+    (r / ".husky").mkdir(); (r / ".husky" / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
+    git(r, "config", "core.hooksPath", ".husky")
+    assert "shared hooks folder" in G.hook_blocked(str(r))
+    with pytest.raises(ValueError, match="not changed"):
+        G.install_hook(str(r))
+    assert sorted(p.name for p in (r / ".husky").iterdir()) == ["pre-commit"]           # nothing was written into the project
+    with pytest.raises(ValueError):
+        G.remove_hook(str(r))
+    a = G.audit_repos()[0]; assert a["hook_blocked"] and a["hook"] is False
+
+
+def test_hook_all_skips_blocked_repos_and_reports_instead_of_failing(env):
+    good = mkrepo(env.proj)
+    bad = mkrepo(env.tmp / "huskyrepo"); (bad / ".husky").mkdir(); git(bad, "config", "core.hooksPath", ".husky")
+    env.cj.write_text(json.dumps({"projects": {str(env.proj): {}, str(bad): {}}}))
+    res = G.hook_all(True)
+    assert res["repos"] == 1 and len(res["skipped"]) == 1 and "hooks folder" in res["note"]
+    assert G.hook_status(str(good))["installed"] and not (bad / ".husky" / "commit-msg").exists()
+
+
+def test_attribution_override_for_one_project_uses_the_private_local_file(env):
+    (env.proj / ".claude").mkdir()
+    shared = env.proj / ".claude" / "settings.json"; shared.write_text(json.dumps({"attribution": {"commit": "Co-Authored-By: Claude <noreply@anthropic.com>"}}))
+    before = shared.read_text()
+    G.set_attribution("removed", cwd=str(env.proj))
+    assert shared.read_text() == before                                                        # the committed file is untouched
+    local = json.loads((env.proj / ".claude" / "settings.local.json").read_text())
+    assert local["attribution"] == {"commit": "", "pr": "", "sessionUrl": False}
+    with pytest.raises(ValueError):
+        G.set_attribution("removed", cwd="/etc")
+
+
+# ---------------------------------------------------------------- what counts as an override
+def test_a_project_rooted_at_home_does_not_override_itself(env, monkeypatch):
+    """~ is a Claude 'project', and ~/.claude/settings.json is both its project file and the global file."""
+    home = env.tmp / "home"; (home / ".claude").mkdir(parents=True)
+    monkeypatch.setenv("DECLAUDE_CLAUDE_HOME", str(home / ".claude"))
+    (home / ".claude" / "settings.json").write_text(json.dumps({"attribution": {"commit": "Co-Authored-By: Claude <noreply@anthropic.com>"}}))
+    env.cj.write_text(json.dumps({"projects": {str(home): {}}}))
+    assert G.attribution_state()["project_overrides"] == []
+
+
+def test_override_is_judged_by_the_effective_setting(env):
+    (env.proj / ".claude").mkdir()
+    shared, local = env.proj / ".claude" / "settings.json", env.proj / ".claude" / "settings.local.json"
+    shared.write_text(json.dumps({"attribution": {"commit": "Co-Authored-By: Claude <noreply@anthropic.com>"}}))
+    assert [o["file"] for o in G.attribution_state()["project_overrides"]] == ["settings.json"]          # credit would appear
+    local.write_text(json.dumps({"attribution": {"commit": "", "pr": "", "sessionUrl": False}}))
+    assert G.attribution_state()["project_overrides"] == []                                              # the private file wins: fixed
+    local.write_text(json.dumps({"attribution": {"commit": "Reviewed-by: me"}}))
+    assert [o["file"] for o in G.attribution_state()["project_overrides"]] == ["settings.local.json"]     # a pr key is missing: default pr credit
+    local.write_text(json.dumps({"attribution": False})); shared.write_text(json.dumps({"includeCoAuthoredBy": True}))
+    assert G.attribution_state()["project_overrides"] == []
+    local.unlink(); assert [o["file"] for o in G.attribution_state()["project_overrides"]] == ["settings.json"]

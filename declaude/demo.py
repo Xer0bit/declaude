@@ -175,7 +175,9 @@ def gov_state():
     blocks = {"authorship": True, "codebase": False, "custom": True}
     audit = [{"repo": "/home/dev/code/billing-api", "commits": 500, "coauthor": 28, "generated": 0, "authored": 0, "samples": ["a1b2c3d4e", "9f8e7d6c5"], "identity_is_claude": False, "hook": False, "hook_chained": False},
              {"repo": "/home/dev/code/webapp", "commits": 412, "coauthor": 7, "generated": 3, "authored": 2, "samples": ["77aa88bb9"], "identity_is_claude": False, "hook": True, "hook_chained": False},
-             {"repo": "/home/dev/code/infra", "commits": 96, "coauthor": 0, "generated": 0, "authored": 0, "samples": [], "identity_is_claude": False, "hook": True, "hook_chained": True}]
+             {"repo": "/home/dev/code/infra", "commits": 96, "coauthor": 0, "generated": 0, "authored": 0, "samples": [], "identity_is_claude": False, "hook": True, "hook_chained": True},
+             {"repo": "/home/dev/code/docs-site", "commits": 210, "coauthor": 2, "generated": 0, "authored": 0, "samples": ["5c4d3e2f1"], "identity_is_claude": False, "hook": False, "hook_chained": False,
+              "hook_blocked": "uses a shared hooks folder (.husky), which belongs to the project"}]
     skills = [{"name": n, "dir": n, "description": d, "state": st, "kb": kb} for n, d, st, kb in
               [("deploy", "Deploy the current branch to staging and run smoke tests.", "on", 6), ("review", "Review a diff for bugs, style and missing tests.", "on", 4),
                ("migrate-db", "Plan and write a database migration with a rollback.", "name-only", 9), ("release-notes", "Draft release notes from merged pull requests.", "off", 3)]]

@@ -114,3 +114,23 @@ def test_apply_all_never_includes_restarts_navigation_or_dismissed_items():
     assert batch and all(not any("restart" in x or "goto" in x for x in a["actions"]) and a["sev"] != "info" for a in batch)
     assert "unguarded" not in ids(batch) and "hooks" not in ids(batch)
     assert "orphans" not in ids(A.one_click_batch(r, dismissed={"orphans"}))
+
+
+def test_overrides_are_fixed_with_a_private_setting_per_project():
+    g = mg()["gov"]; g["attribution"] = {"mode": "removed", "project_overrides": [{"cwd": "/p"}, {"cwd": "/q"}]}
+    a = next(x for x in A.recommend(data(), mg(gov=g)) if x["id"] == "overrides")
+    assert a["one_click"] is True and [x["body"]["cwd"] for x in a["actions"]] == ["/p", "/q"] and all(x["body"]["mode"] == "removed" for x in a["actions"])
+    assert "overrides" in [x["id"] for x in A.one_click_batch([a])] or A.one_click_batch([a])[0]["id"] == "overrides"
+
+
+def test_repos_that_cannot_be_guarded_are_not_offered_a_guard():
+    g = mg()["gov"]; g["audit"] = [{"repo": "/a", "coauthor": 0, "generated": 0, "authored": 0, "hook": False, "hook_blocked": "uses .husky"}]
+    assert "guard-repos" not in [x["id"] for x in A.recommend(data(), mg(gov=g))]
+
+
+def test_bypass_card_waits_quietly_once_its_fix_is_queued():
+    base = dict(desktop={"bypass_opted_in": True, "bypass_accounts": 1}, settings={"bypass_disabled": True})
+    assert "bypass" in ids(A.recommend(data(), mg(**base)))
+    queued = A.recommend(data(), mg(**base, pending={"clear": [], "prefs": [{"revoke_bypass": True}]}))
+    assert "bypass" not in ids(queued) and "pending" in ids(queued)
+    assert next(a for a in queued if a["id"] == "pending")["title"] == "1 change is waiting for a restart"

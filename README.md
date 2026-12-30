@@ -80,13 +80,27 @@ A `Co-Authored-By: Claude` trailer is Claude Code's default behaviour, controlle
 
 ## Install
 
-Requires Linux with systemd, GTK 4 and libadwaita via system PyGObject, `nft`, and passwordless `sudo` (for the firewall).
+Needs Linux with systemd, GTK 4 and **libadwaita 1.5 or newer** (Ubuntu 24.04 and later, Debian 13, Fedora 40 and later), Python 3 with PyGObject, `nft`, `git`, and passwordless `sudo` for the firewall.
+
+**Debian and Ubuntu.** Download the `.deb` from the [latest release](https://github.com/Xer0bit/declaude/releases/latest):
+
+```bash
+sudo apt install ./declaude_0.2.0_all.deb
+declaude app                      # or open DeClaude from the application menu
+```
+
+The window starts its own background service when needed. To start it at every login instead: `systemctl --user enable --now declaude`.
+Check the download against `SHA256SUMS` from the same release.
+
+**From source** (any distribution):
 
 ```bash
 git clone https://github.com/Xer0bit/declaude && cd declaude
-./install.sh          # daemon as a login service; "DeClaude" and "Claude (guarded)" in the app menu
-declaude app          # or open DeClaude from the menu
+./install.sh          # per-user install: launcher, login service, "DeClaude" and "Claude (guarded)" in the app menu
+declaude app
 ```
+
+Build the package yourself with `./scripts/build-deb.sh` (needs `dpkg-deb` and `fakeroot`).
 
 Quit Claude Desktop, then start **Claude (guarded)** from the menu, or press *Restart Claude inside the guard* in the app.
 Claude is single-instance: a second launch while it is running hands off to the unguarded copy.
@@ -112,8 +126,9 @@ Ubuntu 26.04, GNOME/Wayland, Claude Desktop 45.8.2:
 
 - Usage: indexed 6.4 GB of real transcripts in 39 s, then 0.04 s per refresh; repeated usage lines for one streamed message are counted once (a naive sum overcounts by more than 2x); limit retries are grouped into one episode.
 - Ownership: the commit guard was tested on real git repositories (strips the trailer and `Generated with` line, runs the repo's own hook afterwards, removes cleanly); MCP add and remove run through the real `claude mcp` CLI under a throwaway HOME.
-- Management layer: 67 tests in all (real files, real signals to a real process, a real `gio trash` round trip). Freeze took a busy loop from 100% to 0% CPU and back; a 25% CPU ceiling held it at 26%; a memory ceiling applied. Cache clears never follow symlinks, and every path-traversal or out-of-tree attempt is refused.
+- Management layer: 79 tests in all (real files, real signals to a real process, a real `gio trash` round trip). Freeze took a busy loop from 100% to 0% CPU and back; a 25% CPU ceiling held it at 26%; a memory ceiling applied. Cache clears never follow symlinks, and every path-traversal or out-of-tree attempt is refused.
 - UI wiring: a self-test opens every page and clicks every button, switch, dropdown and entry (confirm dialogs auto-accepted, demo daemon only), checks that all 24 (i) explanations have real text, then does a **real mouse click through the X server** on an (i) button and checks that the popover opens and Escape closes it. No GTK warnings.
+- Packaging: `apt` resolves the package's dependencies; the daemon, the GUI and the full UI selftest were run from the **extracted package contents** in a neutral directory (not from the source folder); the maintainer scripts and desktop entries validate; the core logic (usage index, commit guard, audit, settings edits, advice engine) also runs on Python 3.9; the test suite passes in a clean environment with no `~/.claude`, no GTK bindings and no `claude` CLI.
 - Recommendations: 13 tests cover every rule, including that a healthy setup shows nothing, that nothing runs a restart or a change without asking, and that snoozed items stay hidden.
 - Restarted inside the guard and read back from the live process: proxied, fake machine ID, renderers `Seccomp: 2`, cgroup covered by the kernel rule.
 - A shell moved into Claude's real cgroup: direct HTTPS blocked, raw `:5432` blocked, proxied request fine, git over SSH fine; a shell outside the cgroup unaffected.

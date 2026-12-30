@@ -1,0 +1,3 @@
+#!/bin/sh
+# DeClaude launcher (installed as /usr/bin/declaude). Uses the system Python because the GUI needs system PyGObject.
+PYTHONPATH="/usr/lib/declaude${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python3 -m declaude.cli "$@"

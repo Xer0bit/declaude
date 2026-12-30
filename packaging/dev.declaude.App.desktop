@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=DeClaude
+Comment=Anti-spy for Claude Desktop: use Claude Code safely on your desktop
+Exec=declaude app
+Icon=dev.declaude.App
+Terminal=false
+Categories=System;Security;
+StartupWMClass=dev.declaude.App
+Keywords=claude;privacy;security;firewall;anthropic;
