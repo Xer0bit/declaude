@@ -30,6 +30,7 @@ with a native SwiftUI app, while keeping the Linux version intact.
   could, which is out of scope. The policy fields stay for the Linux version; macOS reports them unavailable.
 - Notarization / Developer ID signing. The app is built locally and ad-hoc signed (`codesign -s -`).
 - Windows, macOS < 14.
+- Replacing the Linux app or its install path; both platforms stay in the repo and the installer dispatches.
 
 ## Findings that constrain the design
 
@@ -50,8 +51,9 @@ with a native SwiftUI app, while keeping the Linux version intact.
 ## Approaches considered
 
 - **A. Proxy-level guard + daemon-served web UI** — smallest, but a browser tab is off-brand.
-- **B. A with a native SwiftUI app** — chosen. Same enforcement as A; the GTK client is replaced by a SwiftPM
-  executable app bundle (`macapp/`), built with the Xcode toolchain.
+- **B. A with a native SwiftUI app** — chosen. Same enforcement as A; on macOS the client is a SwiftPM
+  executable app bundle (`macapp/`), built with the Xcode toolchain. The Linux GTK app stays in the repo;
+  platform selection is at runtime and at install time, not a fork.
 - **C. Network Extension firewall + EndpointSecurity** — rejected for now: requires Apple Developer account,
   approved entitlements, signing and notarization; cannot be completed or tested end-to-end here.
 
@@ -67,8 +69,15 @@ in `demo.py` if it hardcodes Linux ones:
 - `declaude/inspector_mac.py` — same public surface as `inspector.py`: `Sampler` (`.sample()`, `.history`,
   `.last`), `access_snapshot(snap)`, `_disk`, `_read`, `findings(...)`, plus whatever `daemon.py` and
   `manage.py` import from `inspector` (`_read` is used in `daemon.guard_state`).
-- `declaude/macapp/Sources/DeClaude/…` (SwiftUI app, see below).
-- `scripts/build_mac_app.sh`, `install-mac.sh`.
+- `macapp/` SwiftUI app (SwiftPM package, see below).
+- `declaude/procmap.py` gains a darwin branch (`procmap_mac` logic, same `owner(client_port)` /
+  `describe(pid)` pair): socket-inode → pid via libproc fd info, so proxy events stay attributed to a
+  process. Linux path untouched.
+- `install.sh` keeps its name and detects the OS: `uname -s` = `Linux` → the existing install steps (moved
+  into a Linux function); `Darwin` → build the Swift app, copy to `~/Applications/DeClaude.app`, write the
+  `declaude` wrapper and `~/Library/LaunchAgents/dev.declaude.daemon.plist` using the Python interpreter
+  that ran the installer (`command -v python3`), then `launchctl bootstrap gui/$UID …` to start it.
+  `scripts/build_mac_app.sh` does the build only and is called by the Darwin branch.
 
 `daemon.py` selects `inspector_mac` when `sys.platform == "darwin"` and does not start `_fw_watch` on macOS:
 `firewall_status()` returns `{"active": False, "available": False, "reason": "not available on macOS"}`,
@@ -115,13 +124,26 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
 - with sandbox on: `["/usr/bin/sandbox-exec", "-f", <profile>, …]`. Profile: `(version 1) (allow default)` plus
   `(deny file-read* (subpath "<abs hidden dir>"))` for each enabled hide dir that exists. Profile written to
   `CONF_DIR/sandbox-claude.sb` (0600) on each launch. No `--disable-setuid-sandbox` needed on macOS.
+- Sandbox semantics on macOS: `declaude run` wraps in `sandbox-exec` whenever at least one hide dir is enabled
+  in policy, unless `--no-sandbox` is passed. `restart_claude` does the same. Linux keeps its existing
+  `--sandbox` opt-in unchanged.
 - `launch_guarded`: starts the process `start_new_session=True`, returns the `Popen`; no cgroup/firewall barrier.
 - `restart_claude`: write `last-sessions.json`, SIGTERM the desktop main pid, wait until `proc_pidpath` says it
   is gone (up to 12 s), `manage.apply_pending()`, `launch_guarded(...)`. Never force-kill.
-- `guard_state`: `proxied` from argv containing `--proxy-server=…`, `sandboxed` true when the main process's
-  parent chain contains `sandbox-exec` or its own `exe` path ends with `sandbox-exec` — simplest reliable
-  check to be settled by the builder (e.g. read the parent pid's `proc_pidpath`), `fake_machine_id: False`,
-  `in_scope: False` (no firewall).
+- `guard_state` on macOS: `proxied` from argv containing `--proxy-server=…`, `sandboxed` true when the main
+  processs's parent is `sandbox-exec` (read parent pid's `proc_pidpath`), `fake_machine_id: False`,
+  `in_scope: False`, `firewall_available: False`. The app's guard checks on macOS are just proxied + sandboxed.
+- `declaude run` fails fast with "daemon is not running (start it with install.sh / launchctl)" if the proxy
+  port is not accepting connections; it does not auto-start the daemon.
+- Policy defaults stay whoever they are on Linux (`.gnupg .aws .config/gcloud .azure .kube .docker .netrc` on,
+  `.ssh` off) on both platforms. `machine_id` / `hostname` toggles stay in policy for Linux; macOS reports
+  them unavailable.
+- Demo data: `demo.py` presents a macOS-coherent snapshot when `sys.platform == "darwin"` (no firewall, no fake
+  machine-id, Library paths); Linux demo unchanged.
+- `sensitive_open` on macOS reuses the Linux list with browser profile dirs mapped under
+  `~/Library/Application Support/…`, and adds `~/Library/Keychains` as a reported sensitive path (never in
+  the default sandbox hide list).
+- Deployment target: macOS 14+ (SwiftPM `.macOS(.v14)`, Info.plist `LSMinimumSystemVersion 14.0`).
 
 ### Management and governance on macOS
 
@@ -138,7 +160,7 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
 - `govern.py`: unchanged; `claude_bin()` already falls back to `shutil.which("claude")`. Paths under `~/.claude`
   are identical.
 - `usage.py`: unchanged (reads `~/.claude` transcripts).
-- `examples/`: n/a.
+
 
 ### SwiftUI app (`macapp/`)
 
@@ -157,9 +179,7 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
 - Firewall controls and resource-cap controls are hidden/disabled on macOS with a one-line "not available on
   macOS" note; Protection shows proxy rules, sandbox hide list (applied on next launch), restart inside guard.
 - Demo: works against `declaude serve --demo`; no special code.
-- `install-mac.sh`: build + copy app to `~/Applications/DeClaude.app`, install `declaude` wrapper in
-  `~/.local/bin`, write `~/Library/LaunchAgents/dev.declaude.daemon.plist` (runs `python3 -m declaude.cli serve`
-  at login, WorkingDirectory = repo), print the next step.
+- Installer: the Darwin branch of `install.sh` (see Platform split).
 
 ### Safety invariants kept
 
