@@ -28,3 +28,20 @@ jobs:
         with:
           name: deb
           path: dist/*.deb
+  test-macos:
+    # Runs the macOS-only tests (libproc, inspector, paths) that are skipped on Linux.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - run: python -m pytest -q -rs
+  mac-app:
+    # Proves the SwiftUI app compiles and assembles into a bundle.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/build_mac_app.sh
+      - run: test -x macapp/build/DeClaude.app/Contents/MacOS/DeClaude && ls -la macapp/build/DeClaude.app/Contents/MacOS
