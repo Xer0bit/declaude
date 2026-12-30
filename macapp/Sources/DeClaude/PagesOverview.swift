@@ -27,7 +27,8 @@ struct OverviewView: View {
                     GuardRow(label: "Proxied via the local guard proxy", ok: guardSt.bool("proxied"))
                     GuardRow(label: "Sandboxed (sandbox-exec)", ok: guardSt.bool("sandboxed"))
                     GuardRow(label: "Kernel firewall", ok: false, note: fw.bool("available") ? "" : "not available on macOS")
-                    GuardRow(label: "Fake machine ID", ok: false, note: "not available on macOS")
+                    GuardRow(label: "Fake machine ID", ok: guardSt.bool("fake_machine_id"),
+                             note: guardSt.bool("fake_machine_id") ? "" : "off — launch with: declaude run --fake-id")
                 } else {
                     Text("Claude is not running.").foregroundStyle(.secondary).font(.callout)
                 }

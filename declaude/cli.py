@@ -55,7 +55,18 @@ def cmd_run(a):
                      "~/Library/LaunchAgents/dev.declaude.daemon.plist', or run 'declaude serve'.")
         sb = Policy().snapshot()["sandbox"]
         hide = a.hide or [d for d, on in sb["hide"].items() if on]
-        sys.exit(macos.launch(a.proxy_port, hide, sandbox=bool(a.sandbox and not a.no_sandbox and hide), extra_args=a.args).wait())
+        fake = None
+        if getattr(a, "fake_id", False):
+            f = {}
+            if sb.get("machine_id", True):
+                f["machine_id"] = macos.fake_machine_id()
+            if sb.get("hostname", True):
+                f["hostname"] = a.fake_hostname
+            fake = f or None
+        sys.exit(macos.launch(a.proxy_port, hide, sandbox=bool(a.sandbox and not a.no_sandbox and hide),
+                              extra_args=a.args, fake=fake).wait())
+    if getattr(a, "fake_id", False):
+        sys.exit("declaude: --fake-id is macOS-only")
     sb = Policy().snapshot()["sandbox"]
     hide = a.hide or [d for d, on in sb["hide"].items() if on]
     if a.no_firewall or a.user_data_dir:
@@ -84,6 +95,7 @@ def main():
     r.add_argument("--user-data-dir", help="separate Electron profile (testing)")
     r.add_argument("--no-firewall", action="store_true", help="skip the egress firewall (proxy only)")
     r.add_argument("--no-sandbox", action="store_true", help="macOS: skip sandbox-exec secret-folder hiding")
+    r.add_argument("--fake-id", action="store_true", help="macOS: run a re-signed Claude copy with a fake machine ID/hostname (per policy; needs clang, ~730 MB copy, one keychain prompt)")
     r.add_argument("args", nargs="*"); r.set_defaults(f=cmd_run)
     g = sp.add_parser("app"); g.add_argument("--screenshot"); g.add_argument("--page", default="overview"); g.add_argument("--selftest", action="store_true"); g.set_defaults(f=cmd_app)
     a = ap.parse_args(); a.f(a)

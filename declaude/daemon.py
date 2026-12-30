@@ -114,9 +114,10 @@ class Daemon:
             proxied = f"--proxy-server=http://127.0.0.1:{self.proxy_port}" in cmd
             bi = libproc.bsdinfo(pid) or {}
             rec = macos.last_launch()
-            sandboxed = bool(rec.get("sandboxed")) and rec.get("pid") == pid and rec.get("start") == bi.get("start")
-            return {"running": True, "pid": pid, "in_scope": False, "proxied": proxied, "sandboxed": sandboxed,
-                    "fake_machine_id": False, "firewall_available": False}
+            same = rec.get("pid") == pid and rec.get("start") == bi.get("start")
+            return {"running": True, "pid": pid, "in_scope": False, "proxied": proxied,
+                    "sandboxed": bool(rec.get("sandboxed")) and same,
+                    "fake_machine_id": bool(rec.get("fake_machine_id")) and same, "firewall_available": False}
         cg = I._read(f"/proc/{pid}/cgroup")
         cmd = I._read(f"/proc/{pid}/cmdline").replace("\0", " ")
         cgpath = next((l[3:] for l in cg.splitlines() if l.startswith("0::")), "")

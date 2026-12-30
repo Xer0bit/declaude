@@ -136,6 +136,15 @@ Claude's own Chromium sandbox stays on. There is no nftables equivalent, so the 
 and there is no fake machine ID or hostname (Claude Desktop reads `IOPlatformUUID` natively). Resource caps and whole-tree
 freeze need cgroups; macOS gets per-process pause, renice and end.
 
+Fake identity on macOS is **opt-in**: `declaude run --fake-id` copies Claude Desktop to `~/.config/declaude/Claude-fake.app`,
+ad-hoc re-signs it (`ditto` + `codesign --force --deep --sign -`, hardened runtime off), compiles two hook dylibs with `clang`
+(`native/fakeid.c` interposes `IORegistryEntryCreateCFProperty("IOPlatformUUID")`, `native/gethost.c` interposes `gethostname`)
+and launches the copy with `DYLD_INSERT_LIBRARIES`. The fake UUID persists in `~/.config/declaude/fake-machine-id`; the policy's
+`sandbox.machine_id` / `sandbox.hostname` toggles decide which hooks are used. Because the copy's signature is ad-hoc, the
+first launch asks for keychain access (one "Always Allow" per Claude version); app auto-updates or a new Claude version
+invalidate the copy and it is rebuilt on the next `--fake-id` run. `sysctlbyname("kern.hostname")` is not hooked (Node's
+`os.hostname()` uses `gethostname`). Local device id, device-registry row and the attestation key are not changed.
+
 Secret-folder hiding on macOS is **opt-in**: `declaude run --sandbox` wraps Claude in `sandbox-exec` with
 `(deny file-read* (subpath …))` for the hidden dirs. That mode also has to pass Electron's `--no-sandbox`, because
 Chromium's own seatbelt sandbox cannot initialize inside `sandbox-exec` (verified against Claude Desktop 20.3155.2:
@@ -163,7 +172,9 @@ the SwiftUI app (`swiftc`, ad-hoc signed); the daemon reads real configuration, 
 `declaude run` launched Claude Desktop through the proxy (7 processes, attributed traffic to `api.anthropic.com`,
 `claude.ai`, `api.github.com`, `downloads.claude.ai`; blocked bridge and telemetry hosts through the proxy);
 `sandbox-exec` was exercised: without `--no-sandbox` Chromium's sandbox fails to initialize, with `--no-sandbox` the app
-runs and the profile denies `~/.docker` reads. Not yet exercised live: the guarded restart against a running app, and
+runs and the profile denies `~/.docker` reads. Fake-ID hooks were exercised: the hooked native addon's
+`readMacPlatformUuid()` returned the fake UUID and the re-signed copy ran with both hooks loaded; the app did not call the
+UUID path during idle startup, so fake identity inside sign-in/device-registry flows is unverified. Not yet exercised live: the guarded restart against a running app, and
 `declaude run --sandbox` for a full session (the UI has no button for it). The SwiftUI app runs against the demo daemon
 and the live daemon; pages were not clicked through.
 
@@ -190,9 +201,11 @@ macOS-specific limits:
 - Blocking is proxy-level only: anything that ignores the proxy (or is not launched through the guard) is not blocked. A
   kernel firewall needs a Network Extension with an Apple entitlement, which this project does not ship.
 - No CPU/memory caps and no atomic whole-tree freeze: pause, resume, renice and end work per process.
-- No fake machine ID or hostname. Secret folders are hidden only with `declaude run --sandbox`: `sandbox-exec` (deprecated
-  Apple tooling) denies reads instead of mounting empty folders, and that mode disables Chromium's own sandbox
-  (Electron `--no-sandbox`), which cannot nest inside `sandbox-exec`. The default guarded launch is proxy-only.
+- Fake machine ID / hostname is still off by default; `declaude run --fake-id` opts in with a re-signed copy + hook dylibs
+  (one keychain prompt per Claude version, ~730 MB copy, breaks with app updates, `sysctlbyname` hostname not hooked).
+  Secret folders are hidden only with `declaude run --sandbox`: `sandbox-exec` (deprecated Apple tooling) denies reads
+  instead of mounting empty folders, and that mode disables Chromium's own sandbox (Electron `--no-sandbox`), which cannot
+  nest inside `sandbox-exec`. The default guarded launch is proxy-only.
 - No `seccomp` column; memory is `phys_footprint`; `stale_binary` is not detected. `~/.ssh` stays off in the hide list by
   default because hiding it breaks git over SSH. Moving files to `~/.Trash` does not support Finder "Put Back".
 - Claude Code paths and transcripts are the same as on Linux; Claude Desktop data lives under `~/Library/Application Support/Claude`,
