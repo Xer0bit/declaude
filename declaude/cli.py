@@ -48,6 +48,14 @@ def cmd_run(a):
     if not ensure_daemon():
         sys.exit("declaude: the daemon did not start; try `declaude serve` in a terminal to see why")
     print("declaude: applied queued changes:", manage.apply_pending()) if (manage.pending()["clear"] or manage.pending()["prefs"]) else None
+    if sys.platform == "darwin":
+        from . import macos
+        if not macos.daemon_up(a.proxy_port):
+            sys.exit("declaude: daemon is not running. Start it with install.sh or 'launchctl bootstrap gui/$(id -u) "
+                     "~/Library/LaunchAgents/dev.declaude.daemon.plist', or run 'declaude serve'.")
+        sb = Policy().snapshot()["sandbox"]
+        hide = a.hide or [d for d, on in sb["hide"].items() if on]
+        sys.exit(macos.launch(a.proxy_port, hide, sandbox=bool(a.sandbox and not a.no_sandbox and hide), extra_args=a.args).wait())
     sb = Policy().snapshot()["sandbox"]
     hide = a.hide or [d for d, on in sb["hide"].items() if on]
     if a.no_firewall or a.user_data_dir:
@@ -70,11 +78,12 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     s = sp.add_parser("serve"); s.add_argument("--ui-port", type=int, default=8898); s.add_argument("--demo", action="store_true", help="serve fictional data (no /proc, no firewall)"); s.set_defaults(f=cmd_serve)
     r = sp.add_parser("run")
-    r.add_argument("--sandbox", action="store_true", help="namespace sandbox: fake machine-id/hostname, hide secret dirs")
+    r.add_argument("--sandbox", action="store_true", help="Linux: namespace sandbox (fake machine-id/hostname, hide secret dirs); macOS: opt-in sandbox-exec folder hiding (disables Chromium's sandbox)")
     r.add_argument("--hide", action="append", help="extra $HOME-relative dir to hide (repeatable)")
     r.add_argument("--fake-hostname", default="guarded-host")
     r.add_argument("--user-data-dir", help="separate Electron profile (testing)")
     r.add_argument("--no-firewall", action="store_true", help="skip the egress firewall (proxy only)")
+    r.add_argument("--no-sandbox", action="store_true", help="macOS: skip sandbox-exec secret-folder hiding")
     r.add_argument("args", nargs="*"); r.set_defaults(f=cmd_run)
     g = sp.add_parser("app"); g.add_argument("--screenshot"); g.add_argument("--page", default="overview"); g.add_argument("--selftest", action="store_true"); g.set_defaults(f=cmd_app)
     a = ap.parse_args(); a.f(a)

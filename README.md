@@ -49,8 +49,11 @@ Open DeClaude and start on **Home**. It says whether Claude is protected and lis
 - **Ownership.** Remove the `Co-Authored-By` trailer and PR credit Claude Code adds by default, and find where it already did: your last 500 commits in each project repository, counted. Install a `commit-msg` guard per repo that strips credit lines and still runs your own hook. A project's own settings file can override the global setting; DeClaude flags those. Privacy switches for telemetry, nonessential traffic, WebFetch, auto memory and transcript retention.
 
 **Block it**
-- One switch per network capability. A per-app firewall drops everything that does not go through the guard proxy.
-- Claude sees a fake machine ID and hostname, and empty folders where your secrets live.
+- One switch per network capability (proxy, both platforms).
+- *(Linux)* A per-app firewall drops everything that does not go through the guard proxy.
+- *(Linux)* Claude sees a fake machine ID and hostname, and empty folders where your secrets live. On macOS the same
+  folder hiding exists only as `declaude run --sandbox` (deny-read via `sandbox-exec`, with Chromium's sandbox off),
+  and identity is not faked.
 
 <p align="center">
 <img src="docs/screenshots/usage.png" width="430" alt="Usage and limits">
@@ -80,7 +83,9 @@ A `Co-Authored-By: Claude` trailer is Claude Code's default behaviour, controlle
 
 ## Install
 
-Needs Linux with systemd, GTK 4 and **libadwaita 1.5 or newer** (Ubuntu 24.04 and later, Debian 13, Fedora 40 and later), Python 3 with PyGObject, `nft`, `git`, and passwordless `sudo` for the firewall.
+`install.sh` detects the OS and installs the matching client; on Linux there is also a `.deb` package.
+
+**Linux:** needs systemd, GTK 4 and **libadwaita 1.5 or newer** (Ubuntu 24.04 and later, Debian 13, Fedora 40 and later), Python 3 with PyGObject, `nft`, `git`, and passwordless `sudo` for the firewall.
 
 **Debian and Ubuntu.** Download the `.deb` from the [latest release](https://github.com/Xer0bit/declaude/releases/latest):
 
@@ -92,12 +97,18 @@ declaude app                      # or open DeClaude from the application menu
 The window starts its own background service when needed. To start it at every login instead: `systemctl --user enable --now declaude`.
 Check the download against `SHA256SUMS` from the same release.
 
-**From source** (any distribution):
+**From source** (Linux and macOS):
 
 ```bash
 git clone https://github.com/Xer0bit/declaude && cd declaude
-./install.sh          # per-user install: launcher, login service, "DeClaude" and "Claude (guarded)" in the app menu
-declaude app
+./install.sh          # Linux: per-user install: launcher, login service, "DeClaude" and "Claude (guarded)" in the app menu
+                      # macOS: launchd agent + SwiftUI app in ~/Applications/DeClaude.app
+declaude app          # Linux GTK app (macOS: open ~/Applications/DeClaude.app)
+```
+
+**macOS:** requires macOS 14+, the Swift toolchain (Xcode or Command Line Tools) and Python 3.11+.
+
+Build the Debian package yourself with `./scripts/build-deb.sh` (needs `dpkg-deb` and `fakeroot`).
 ```
 
 Build the package yourself with `./scripts/build-deb.sh` (needs `dpkg-deb` and `fakeroot`).
@@ -118,7 +129,18 @@ Regenerate the screenshots with `scripts/screenshots.sh` (virtual display, demo 
 | Identity | `unshare` user + mount + uts namespace: fake `/etc/machine-id` and hostname, tmpfs over secret folders. Chromium's own sandbox stays on. |
 
 Why `unshare` and not `bwrap`: on Ubuntu, AppArmor's `unpriv_bwrap` profile denies `CAP_SYS_ADMIN` to everything under bwrap,
-so Chromium cannot create its sandbox and aborts. `--no-sandbox` is never used.
+so Chromium cannot create its sandbox and aborts. In that sandbox `--no-sandbox` is never used.
+
+**On macOS only the proxy layer is enforced by default.** `declaude run` passes `--proxy-server` and the proxy env vars;
+Claude's own Chromium sandbox stays on. There is no nftables equivalent, so the firewall and its port allowlist do not exist,
+and there is no fake machine ID or hostname (Claude Desktop reads `IOPlatformUUID` natively). Resource caps and whole-tree
+freeze need cgroups; macOS gets per-process pause, renice and end.
+
+Secret-folder hiding on macOS is **opt-in**: `declaude run --sandbox` wraps Claude in `sandbox-exec` with
+`(deny file-read* (subpath …))` for the hidden dirs. That mode also has to pass Electron's `--no-sandbox`, because
+Chromium's own seatbelt sandbox cannot initialize inside `sandbox-exec` (verified against Claude Desktop 20.3155.2:
+without the flag the GPU process crash-loops). So `--sandbox` trades Chromium's renderer sandbox for folder hiding;
+the default launch keeps Chromium's sandbox and does not hide folders.
 
 ## Verified on a real machine
 
@@ -135,6 +157,15 @@ Ubuntu 26.04, GNOME/Wayland, Claude Desktop 45.8.2:
 - Live traffic from the real app: browser-bridge and Datadog log upload attempts refused; API, claude.ai, MCP hosts, GitHub and npm allowed.
 - Inspector leak check: 58 real secret values read from live processes and `~/.claude.json`; none appear in its output (names only).
 - `python3 -m pytest -q tests`
+
+**macOS (verified on macOS 15.0.1, x86_64, Claude Desktop 20.3155.2):** `install.sh` registers the launchd daemon and builds
+the SwiftUI app (`swiftc`, ad-hoc signed); the daemon reads real configuration, transcripts and processes via `libproc`;
+`declaude run` launched Claude Desktop through the proxy (7 processes, attributed traffic to `api.anthropic.com`,
+`claude.ai`, `api.github.com`, `downloads.claude.ai`; blocked bridge and telemetry hosts through the proxy);
+`sandbox-exec` was exercised: without `--no-sandbox` Chromium's sandbox fails to initialize, with `--no-sandbox` the app
+runs and the profile denies `~/.docker` reads. Not yet exercised live: the guarded restart against a running app, and
+`declaude run --sandbox` for a full session (the UI has no button for it). The SwiftUI app runs against the demo daemon
+and the live daemon; pages were not clicked through.
 
 ## Limits
 
@@ -154,12 +185,25 @@ Ubuntu 26.04, GNOME/Wayland, Claude Desktop 45.8.2:
 - Agents inherit `SSH_AUTH_SOCK` and can use keys loaded in your ssh-agent.
 - Detached processes an agent starts inside Claude's cgroup (dev servers) are firewalled too. Allow their ports, or start them outside Claude.
 - Faking the machine ID makes Claude see a new device.
-- Linux only. Developed and tested on Ubuntu with Wayland.
+
+macOS-specific limits:
+- Blocking is proxy-level only: anything that ignores the proxy (or is not launched through the guard) is not blocked. A
+  kernel firewall needs a Network Extension with an Apple entitlement, which this project does not ship.
+- No CPU/memory caps and no atomic whole-tree freeze: pause, resume, renice and end work per process.
+- No fake machine ID or hostname. Secret folders are hidden only with `declaude run --sandbox`: `sandbox-exec` (deprecated
+  Apple tooling) denies reads instead of mounting empty folders, and that mode disables Chromium's own sandbox
+  (Electron `--no-sandbox`), which cannot nest inside `sandbox-exec`. The default guarded launch is proxy-only.
+- No `seccomp` column; memory is `phys_footprint`; `stale_binary` is not detected. `~/.ssh` stays off in the hide list by
+  default because hiding it breaks git over SSH. Moving files to `~/.Trash` does not support Finder "Put Back".
+- Claude Code paths and transcripts are the same as on Linux; Claude Desktop data lives under `~/Library/Application Support/Claude`,
+  logs under `~/Library/Logs/Claude`.
 
 ## How it works
 
-`declaude serve` is a small daemon (stdlib Python): proxy, event log, an inspector that reads `/proc` and Claude's config, and
-firewall control. `declaude app` is a GTK4/libadwaita client over the daemon's loopback API (Host-header checked, writes need a
-custom header). Secret values are never read, only names. `declaude/demo.py` provides the fictional data used for screenshots.
+`declaude serve` is a small daemon (stdlib Python): proxy, event log, an inspector that reads `/proc` (Linux) or `libproc`
+(macOS) and Claude's config, and firewall control on Linux. `declaude app` is a GTK4/libadwaita client on Linux; on macOS the
+client is a SwiftUI app in `macapp/` (`scripts/build_mac_app.sh` builds it with `swiftc`). Both talk to the same loopback API
+(Host-header checked, writes need a custom header). Secret values are never read, only names. `declaude/demo.py` provides the
+fictional data used for screenshots (Linux- or macOS-shaped depending on the platform).
 
 MIT licensed.

@@ -1,11 +1,16 @@
 """The guard daemon: proxy + policy + event bus + inspector sampler + firewall control, behind one local API."""
-import asyncio, json, os, signal, threading, time
+import asyncio, json, os, signal, sys, threading, time
 from pathlib import Path
 from .policy import Policy, CONF_DIR
 from .events import Bus
 from .proxy import Proxy
 from .server import serve
-from . import inspector as I, firewall as fw, sandbox, manage as MG, govern as GV, usage as US
+from .macos import IS_MAC
+if IS_MAC:
+    from . import inspector_mac as I, macos
+else:
+    from . import inspector as I, firewall as fw, sandbox
+from . import manage as MG, govern as GV, usage as US
 
 PROXY_PORT = 8899
 UI_PORT = 8898
@@ -79,6 +84,8 @@ class Daemon:
             time.sleep(0.1)
 
     def firewall_status(self):
+        if IS_MAC:
+            return {"active": False, "available": False, "reason": "not available on macOS"}
         t, v = self.fw_cache
         if time.time() - t > 3:
             try:
@@ -101,6 +108,15 @@ class Daemon:
         if not mains:
             return {"running": False}
         pid = mains[0]["pid"]
+        if IS_MAC:
+            from . import libproc
+            cmd = " ".join(libproc.args(pid))
+            proxied = f"--proxy-server=http://127.0.0.1:{self.proxy_port}" in cmd
+            bi = libproc.bsdinfo(pid) or {}
+            rec = macos.last_launch()
+            sandboxed = bool(rec.get("sandboxed")) and rec.get("pid") == pid and rec.get("start") == bi.get("start")
+            return {"running": True, "pid": pid, "in_scope": False, "proxied": proxied, "sandboxed": sandboxed,
+                    "fake_machine_id": False, "firewall_available": False}
         cg = I._read(f"/proc/{pid}/cgroup")
         cmd = I._read(f"/proc/{pid}/cmdline").replace("\0", " ")
         cgpath = next((l[3:] for l in cg.splitlines() if l.startswith("0::")), "")
@@ -123,6 +139,8 @@ class Daemon:
 
     # --- actions
     def firewall_action(self, action):
+        if IS_MAC:
+            raise ValueError("firewall is not available on macOS")
         if action == "enable":
             fw.install(proxy_port=self.proxy_port, allow_ports=self.policy.firewall_ports())
             self.fw_on = True
@@ -134,6 +152,8 @@ class Daemon:
         return {"ok": True, "status": self.firewall_status()}
 
     def set_fw_port(self, port, on):
+        if IS_MAC:
+            raise ValueError("firewall is not available on macOS")
         self.policy.set_port(port, on)
         if self.fw_on:
             self.fw_have = set()      # force the watcher to reload with the new allowlist
@@ -244,16 +264,28 @@ class Daemon:
             except ProcessLookupError:
                 pass
         for _ in range(60):  # up to 12 s for a clean exit
-            if not any(os.path.exists(f"/proc/{pid}") for pid in mains):
+            if IS_MAC:
+                from . import libproc
+                if not any(libproc.bsdinfo(pid) for pid in mains):
+                    break
+            elif not any(os.path.exists(f"/proc/{pid}") for pid in mains):
                 break
             time.sleep(0.2)
-        left = [pid for pid in mains if os.path.exists(f"/proc/{pid}")]
+        if IS_MAC:
+            from . import libproc
+            left = [pid for pid in mains if libproc.bsdinfo(pid)]
+        else:
+            left = [pid for pid in mains if os.path.exists(f"/proc/{pid}")]
         if left:
             return {"ok": False, "error": f"Claude did not exit cleanly (pids {left}); not forcing it"}
         applied = MG.apply_pending()          # cache clears + Desktop preference edits queued while Claude was open
         sb = self.policy.snapshot()["sandbox"]
         hide = [d for d, on in sb["hide"].items() if on]
-        sandbox.launch_guarded(self.proxy_port, True, hide, "guarded-host" if sb["hostname"] else None, sb["machine_id"], env_extra=env)
+        if IS_MAC:
+            # Proxy only by default: sandbox-exec breaks Chromium's own sandbox (Claude renders blank).
+            macos.launch(self.proxy_port, hide, sandbox=False, env_extra=env)
+        else:
+            sandbox.launch_guarded(self.proxy_port, True, hide, "guarded-host" if sb["hostname"] else None, sb["machine_id"], env_extra=env)
         return {"ok": True, "ended_sessions": sessions, "applied": applied}
 
     # --- run
@@ -268,7 +300,8 @@ class Daemon:
             import time as _t
             while True: _t.sleep(3600)
         threading.Thread(target=self._loop, daemon=True).start()
-        threading.Thread(target=self._fw_watch, daemon=True).start()
+        if not IS_MAC:
+            threading.Thread(target=self._fw_watch, daemon=True).start()
         US.start_background(self.usage)
         ext = {"inspect": self.inspect, "firewall": self.firewall_action, "restart": self.restart_claude, "fwport": self.set_fw_port,
                "manage": self.manage_state, "manage_do": self.manage_do}
