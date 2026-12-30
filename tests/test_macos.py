@@ -166,3 +166,15 @@ def test_demo_mac_coherent():
     assert "/home/dev" not in blob and "/run/user/" not in blob and "/usr/lib/claude-desktop" not in blob
     assert "/Users/dev" in blob and "Library/Application Support/Claude" in blob
     assert demo.events() and demo.snapshot()["count"] > 0
+
+
+def test_install_sh_dispatches_linux_and_macos():
+    script = Path(__file__).resolve().parent.parent / "install.sh"
+    r = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+    assert r.returncode == 2 or r.returncode == 0  # bash -n returns 0 when valid; guard below
+    assert r.returncode == 0, r.stderr
+    t = script.read_text()
+    assert "uname -s" in t and "Linux)" in t and "Darwin)" in t
+    assert "install_linux()" in t and "install_mac()" in t
+    assert "launchctl bootstrap" in t and "systemctl --user enable --now declaude.service" in t
+    assert "systemd/user" in t and "LaunchAgents" in t
