@@ -1,5 +1,5 @@
 """libproc bindings (ctypes, stdlib only) for macOS process inspection. No root, same-uid processes."""
-import ctypes, ctypes.util, os, struct
+import ctypes, ctypes.util, os, socket, struct
 from ctypes import c_int, c_int32, c_uint32, c_void_p, POINTER, byref
 
 MAXPATHLEN = 1024
@@ -147,7 +147,7 @@ def fds(pid):
         n = len(raw) // _FDINFO_SIZE
         for k in range(n):
             fd, ftype = struct.unpack_from("<iI", raw, k * _FDINFO_SIZE)
-            ent = {"fd": fd, "kind": "other", "path": None, "family": None, "lport": None, "rport": None}
+            ent = {"fd": fd, "kind": "other", "path": None, "family": None, "lport": None, "rport": None, "laddr": None}
             if ftype == PROX_FDTYPE_VNODE:
                 vb = ctypes.create_string_buffer(_VNODEFD_SIZE)
                 if _lib.proc_pidfdinfo(pid, fd, PROC_PIDFDVNODEPATHINFO, vb, _VNODEFD_SIZE) == _VNODEFD_SIZE:
@@ -161,10 +161,42 @@ def fds(pid):
                     fam = struct.unpack_from("<i", sb.raw, _SOCK_FAMILY)[0]
                     fp = struct.unpack_from(">H", sb.raw, _SOCK_FPORT)[0]   # ports are stored network byte order
                     lp = struct.unpack_from(">H", sb.raw, _SOCK_LPORT)[0]
-                    ent.update(kind="socket", family=fam, lport=lp, rport=fp)
+                    laddr = None
+                    if fam == 2:
+                        laddr = socket.inet_ntoa(sb.raw[324:328])
+                    elif fam == 30:
+                        laddr = socket.inet_ntop(socket.AF_INET6, sb.raw[312:328])
+                    ent.update(kind="socket", family=fam, lport=lp, rport=fp, laddr=laddr)
                 else:
                     ent["kind"] = "other"
             out.append(ent)
         if r < ctypes.sizeof(buf):
             return out
         cap *= 2
+
+
+def env_keys(pid):
+    """Environment variable names of a process (values are never returned)."""
+    blob = _param2(pid)
+    if not blob:
+        return []
+    argc = struct.unpack_from("<i", blob, 0)[0]
+    i = blob.find(b"\0", 4)
+    if i < 0 or argc <= 0:
+        return []
+    i += 1
+    while i < len(blob) and blob[i] == 0:
+        i += 1
+    for _ in range(argc):
+        j = blob.find(b"\0", i)
+        if j < 0:
+            return []
+        i = j + 1
+    out = []
+    for kv in blob[i:].split(b"\0"):
+        if b"=" not in kv:
+            continue
+        k = kv.split(b"=", 1)[0].decode("utf-8", "replace")
+        if k:
+            out.append(k)
+    return out

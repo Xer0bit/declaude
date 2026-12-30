@@ -16,6 +16,7 @@ def test_self_identity():
     assert libproc.cwd(me) == os.path.realpath(os.getcwd())
     args = libproc.args(me)
     assert args and "python" in args[0].lower()
+    assert "PATH" in libproc.env_keys(me)
 
 
 def test_rusage():
@@ -30,5 +31,7 @@ def test_fds_socket_ports():
         lport = cli.getsockname()[1]; rport = srv.getsockname()[1]
         socks = [f for f in libproc.fds(os.getpid()) if f["kind"] == "socket"]
         assert any(f["lport"] == lport and f["rport"] == rport for f in socks)
+        srv_ent = [f for f in socks if f["lport"] == rport and f["rport"] == 0]
+        assert srv_ent and srv_ent[0]["laddr"] == "127.0.0.1"
     finally:
         cli.close(); srv.close()

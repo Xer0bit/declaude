@@ -70,3 +70,105 @@ def test_empty_when_no_claude(monkeypatch):
 
 def test_mask_cmd():
     assert "abc123" not in IM.mask_cmd("node x --token=abc123")
+
+
+import json as _json_mod, time
+
+def _write(p, s):
+    p.parent.mkdir(parents=True, exist_ok=True); p.write_text(s)
+
+
+def test_desktop_inventory_reads_library_path(tmp_path, monkeypatch):
+    home = tmp_path / "home"; monkeypatch.setattr(IM, "HOME", home)
+    _write(home / "Library/Application Support/Claude/claude_desktop_config.json",
+           _json_mod.dumps({"coworkUserFilesPath": "/Users/u/Documents/Claude",
+                            "preferences": {"chromeExtension": {"pairedDeviceName": "Work browser", "pairedDeviceId": "x"}}}))
+    _write(home / "Library/Application Support/Claude/NativeMessagingHosts/com.anthropic.claude.json",
+           _json_mod.dumps({"name": "com.anthropic.claude", "path": "/Applications/Claude.app/Contents/Resources/chrome-native-host",
+                            "allowed_origins": ["chrome-extension://abc/"]}))
+    _write(home / "Library/Application Support/Google/Chrome/NativeMessagingHosts/other.json",
+           _json_mod.dumps({"name": "other", "path": "/bin/x"}))
+    d = IM.desktop_inventory()
+    assert d["prefs"]["chromeExtension"]["pairedDeviceName"] == "Work browser"
+    assert d["files_path"] == "/Users/u/Documents/Claude"
+    assert any(h["name"] == "com.anthropic.claude" and h["binary"].endswith("chrome-native-host") for h in d["native_hosts"])
+    assert all(h["name"] != "other" for h in d["native_hosts"])
+
+
+def test_permission_and_mcp(tmp_path, monkeypatch):
+    home = tmp_path / "home"; monkeypatch.setattr(IM, "HOME", home)
+    proj = home / "proj"; proj.mkdir(parents=True)
+    _write(home / ".claude/settings.json", _json_mod.dumps({"permissions": {"allow": ["Bash(git status)"], "deny": ["Read(~/.ssh/**)"]},
+                                                            "deniedMcpServers": ["files"]}))
+    _write(home / ".claude.json", _json_mod.dumps({
+        "mcpServers": {"github": {"type": "http", "url": "https://api.githubcopilot.com/mcp/"},
+                       "files": {"command": "npx", "args": ["-y", "files-mcp"], "env": {"API_TOKEN": "x"}}},
+        "projects": {str(proj): {"hasTrustDialogAccepted": True, "allowedTools": [],
+                                 "mcpServers": {"pg": {"command": "node", "args": ["pg.js"]}}}}}))
+    _write(proj / ".claude/settings.local.json", _json_mod.dumps({"permissions": {"allow": ["Bash(npm test)"], "deny": []}}))
+    p = IM.permission_inventory([str(proj)])
+    assert p["global"]["allow"] == ["Bash(git status)"] and p["global"]["deny"] == ["Read(~/.ssh/**)"]
+    assert p["projects"][0]["trusted"] is True
+    assert p["projects"][0]["local"][".claude/settings.local.json"]["allow"] == ["Bash(npm test)"]
+    m = {r["name"]: r for r in IM.mcp_inventory([])}
+    assert m["github"]["kind"] == "http"
+    assert "API_TOKEN" in m["files"]["secret_env"] and m["files"]["denied"] is True
+    assert m["pg"]["scope"] == "~/proj"
+
+
+def test_sensitive_open_and_keychains(tmp_path, monkeypatch):
+    home = tmp_path / "home"; monkeypatch.setattr(IM, "HOME", home)
+    kc = str(home / "Library/Keychains/login.keychain-db")
+    key = str(home / ".ssh/id_rsa")
+    monkeypatch.setattr(libproc, "fds", lambda pid: [
+        {"fd": 3, "kind": "vnode", "path": kc, "family": None, "lport": None, "rport": None, "laddr": None},
+        {"fd": 4, "kind": "vnode", "path": key, "family": None, "lport": None, "rport": None, "laddr": None},
+        {"fd": 5, "kind": "vnode", "path": "/tmp/other", "family": None, "lport": None, "rport": None, "laddr": None}])
+    assert {h["path"] for h in IM.open_sensitive([100])} == {kc, key}
+
+
+def test_listening_from_libproc_fds(monkeypatch):
+    monkeypatch.setattr(libproc, "fds", lambda pid: [
+        {"fd": 3, "kind": "socket", "path": None, "family": 2, "lport": 4000, "rport": 0, "laddr": "127.0.0.1"},
+        {"fd": 4, "kind": "socket", "path": None, "family": 2, "lport": 4001, "rport": 0, "laddr": "0.0.0.0"},
+        {"fd": 5, "kind": "socket", "path": None, "family": 2, "lport": 51000, "rport": 443, "laddr": "127.0.0.1"}])
+    ln = {l["port"]: l for l in IM.listening([100])}
+    assert set(ln) == {4000, 4001}
+    assert ln[4000]["pid"] == 100 and ln[4000]["scope"] == "loopback" and ln[4001]["scope"] == "ALL INTERFACES"
+
+
+def test_env_exposure_names_only(monkeypatch):
+    monkeypatch.setattr(libproc, "env_keys", lambda pid: ["PATH", "GITHUB_TOKEN", "HOME", "MY_API_KEY"])
+    assert IM.env_exposure(123) == ["GITHUB_TOKEN", "MY_API_KEY"]
+
+
+def test_persistence_launchagents(tmp_path, monkeypatch):
+    home = tmp_path / "home"; monkeypatch.setattr(IM, "HOME", home)
+    _write(home / "Library/LaunchAgents/dev.test.claude.plist", "<plist>claude</plist>")
+    _write(home / "Library/LaunchAgents/other.plist", "<plist>other</plist>")
+    paths = [p["path"] for p in IM.persistence()]
+    assert any("dev.test.claude.plist" in p for p in paths)
+    assert all("other.plist" not in p for p in paths)
+
+
+def test_findings_macos_sources(tmp_path, monkeypatch):
+    home = tmp_path / "home"; home.mkdir(); monkeypatch.setattr(IM, "HOME", home)
+    snap = {"procs": [], "count": 0, "total_cpu": 0, "total_pss_mb": 0}
+    acc = IM.access_snapshot(snap)
+    assert "/proc/" not in _json_mod.dumps(acc["findings"])
+    assert acc["findings"] and all("src" in f for f in acc["findings"])
+
+
+def test_disk_usage(tmp_path, monkeypatch):
+    home = tmp_path / "home"; monkeypatch.setattr(IM, "HOME", home)
+    _write(home / "Library/Application Support/Claude/Cache/a.bin", "x" * 300_000)
+    _write(home / ".claude/projects/p/t.jsonl", "y" * 500_000)
+    monkeypatch.setattr(IM, "_disk", {"t": 0, "v": None, "busy": False})
+    IM.disk_usage(force=True)
+    for _ in range(100):
+        v = IM._disk["v"]
+        if v: break
+        time.sleep(0.05)
+    by = {d["label"]: d for d in v}
+    assert by["Claude Desktop data"]["mb"] > 0.2 and by["Claude Code data (~/.claude)"]["mb"] > 0.4
+    assert all(d["path"].startswith("~") for d in v)
