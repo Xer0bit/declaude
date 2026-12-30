@@ -168,8 +168,9 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
   `scripts/build_mac_app.sh` into `macapp/build/DeClaude.app` with Info.plist (bundle id `dev.declaude.mac`,
   `CFBundleName DeClaude`, `LSMinimumSystemVersion 14.0`, `NSAppTransportSecurity` not needed for 127.0.0.1
   HTTP) and ad-hoc signed.
-- `APIClient`: `GET /api/state`, `/api/inspect`, `/api/manage`, `POST /api/manage` with header `X-Guard: 1`,
-  and SSE `/api/stream` via `URLSession.bytes`. Base URL `DECLAUDE_API` env or `http://127.0.0.1:8898`.
+- `APIClient`: `GET /api/state`, `/api/inspect`, `/api/manage`, `POST /api/manage` with header `X-Guard: 1`.
+  v1 polls those every 2 s (events come with `/api/state`); `/api/stream` SSE is not used by v1.
+  Base URL `DECLAUDE_API` env or `http://127.0.0.1:8898`.
   Decoding: lightweight `JSONValue`/`[String: Any]`-style accessors or `Codable` structs for the shapes the
   views need — builder's call.
 - `NavigationSplitView` sidebar with the 13 pages: Overview, Usage & limits, Sessions, Resources, Findings,
