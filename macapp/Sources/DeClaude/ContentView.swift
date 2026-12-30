@@ -47,8 +47,10 @@ struct ContentView: View {
             case .brain: BrainView()
             case .permissions: PermissionsView()
             case .protection: ProtectionView()
-            default:
-                Text("\(model.page.rawValue) — coming up in the next build.").foregroundStyle(.secondary)
+            case .usage: UsageView()
+            case .instructions: InstructionsView()
+            case .extensions: ExtensionsView()
+            case .ownership: OwnershipView()
             }
         }
     }
