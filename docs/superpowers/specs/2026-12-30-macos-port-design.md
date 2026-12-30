@@ -1,7 +1,7 @@
 # DeClaude for macOS — design
 
 Date: 2026-12-30
-Status: draft for approval
+Status: approved; updated after implementation and live testing (sandbox is opt-in and disables Chromium's sandbox; the app is built with `swiftc`, not SwiftPM)
 
 ## Intent
 
@@ -51,9 +51,10 @@ with a native SwiftUI app, while keeping the Linux version intact.
 ## Approaches considered
 
 - **A. Proxy-level guard + daemon-served web UI** — smallest, but a browser tab is off-brand.
-- **B. A with a native SwiftUI app** — chosen. Same enforcement as A; on macOS the client is a SwiftPM
-  executable app bundle (`macapp/`), built with the Xcode toolchain. The Linux GTK app stays in the repo;
-  platform selection is at runtime and at install time, not a fork.
+- **B. A with a native SwiftUI app** — chosen. Same enforcement as A; on macOS the client is a SwiftUI
+  executable app bundle (`macapp/`), built with `swiftc` via `scripts/build_mac_app.sh` (SwiftPM's manifest
+  link fails with Command Line Tools 6.0.3 on x86_64). The Linux GTK app stays in the repo; platform
+  selection is at runtime and at install time, not a fork.
 - **C. Network Extension firewall + EndpointSecurity** — rejected for now: requires Apple Developer account,
   approved entitlements, signing and notarization; cannot be completed or tested end-to-end here.
 
@@ -69,7 +70,7 @@ in `demo.py` if it hardcodes Linux ones:
 - `declaude/inspector_mac.py` — same public surface as `inspector.py`: `Sampler` (`.sample()`, `.history`,
   `.last`), `access_snapshot(snap)`, `_disk`, `_read`, `findings(...)`, plus whatever `daemon.py` and
   `manage.py` import from `inspector` (`_read` is used in `daemon.guard_state`).
-- `macapp/` SwiftUI app (SwiftPM package, see below).
+- `macapp/` SwiftUI app (built with `swiftc`, see below).
 - `declaude/procmap.py` gains a darwin branch (`procmap_mac` logic, same `owner(client_port)` /
   `describe(pid)` pair): socket-inode → pid via libproc fd info, so proxy events stay attributed to a
   process. Linux path untouched.
@@ -120,19 +121,25 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
 
 - env: `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy`, `ALL_PROXY` = `http://127.0.0.1:<proxy_port>`,
   `NO_PROXY`/`no_proxy` = `localhost,127.0.0.1,::1`, `NODE_USE_ENV_PROXY=1`.
-- argv: `<Claude binary> --proxy-server=http://127.0.0.1:<port> --proxy-bypass-list=<-loopback>` + extra args.
+- argv: `<Claude binary> [--no-sandbox] --proxy-server=http://127.0.0.1:<port> --proxy-bypass-list=<-loopback>`
+  + extra args (`--no-sandbox` only in sandbox mode, see below).
 - with sandbox on: `["/usr/bin/sandbox-exec", "-f", <profile>, …]`. Profile: `(version 1) (allow default)` plus
   `(deny file-read* (subpath "<abs hidden dir>"))` for each enabled hide dir that exists. Profile written to
-  `CONF_DIR/sandbox-claude.sb` (0600) on each launch. No `--disable-setuid-sandbox` needed on macOS.
-- Sandbox semantics on macOS: `declaude run` wraps in `sandbox-exec` whenever at least one hide dir is enabled
-  in policy, unless `--no-sandbox` is passed. `restart_claude` does the same. Linux keeps its existing
-  `--sandbox` opt-in unchanged.
+  `CONF_DIR/sandbox-claude.sb` (0600) on each launch.
+- Sandbox semantics on macOS (revised after live test): `declaude run` is **proxy-only by default**; `--sandbox`
+  opts into `sandbox-exec` plus Electron `--no-sandbox`. Chromium's seatbelt sandbox cannot initialize inside
+  `sandbox-exec` (GPU process crash-loop, verified on Claude Desktop 20.3155.2), so the two cannot be active
+  together; hiding folders costs Chromium's renderer sandbox. `--no-sandbox` disables the hiding flag. The
+  daemon's `restart_claude` launches proxy-only. Linux keeps its existing `--sandbox` opt-in unchanged.
 - `launch_guarded`: starts the process `start_new_session=True`, returns the `Popen`; no cgroup/firewall barrier.
+  `macos.launch` records `{pid, start, sandboxed}` in `CONF_DIR/last-launch.json` (the `start` from
+  `libproc.bsdinfo`), because `sandbox-exec` execs in place and leaves no ancestor process to detect.
 - `restart_claude`: write `last-sessions.json`, SIGTERM the desktop main pid, wait until `proc_pidpath` says it
   is gone (up to 12 s), `manage.apply_pending()`, `launch_guarded(...)`. Never force-kill.
-- `guard_state` on macOS: `proxied` from argv containing `--proxy-server=…`, `sandboxed` true when the main
-  processs's parent is `sandbox-exec` (read parent pid's `proc_pidpath`), `fake_machine_id: False`,
-  `in_scope: False`, `firewall_available: False`. The app's guard checks on macOS are just proxied + sandboxed.
+- `guard_state` on macOS: `proxied` from argv containing `--proxy-server=…`; `sandboxed` true when the recorded
+  last launch has `sandboxed: true` and the same pid and start time as the live desktop main process;
+  `fake_machine_id: False`, `in_scope: False`, `firewall_available: False`. The inspector's renderer
+  `seccomp` ("2") uses the same record. The app's guard checks on macOS are just proxied + sandboxed.
 - `declaude run` fails fast with "daemon is not running (start it with install.sh / launchctl)" if the proxy
   port is not accepting connections; it does not auto-start the daemon.
 - Policy defaults stay whoever they are on Linux (`.gnupg .aws .config/gcloud .azure .kube .docker .netrc` on,
@@ -143,7 +150,7 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
 - `sensitive_open` on macOS reuses the Linux list with browser profile dirs mapped under
   `~/Library/Application Support/…`, and adds `~/Library/Keychains` as a reported sensitive path (never in
   the default sandbox hide list).
-- Deployment target: macOS 14+ (SwiftPM `.macOS(.v14)`, Info.plist `LSMinimumSystemVersion 14.0`).
+- Deployment target: macOS 14+ (swiftc `-target $(uname -m)-apple-macos14.0`, Info.plist `LSMinimumSystemVersion 14.0`).
 
 ### Management and governance on macOS
 
@@ -164,10 +171,10 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
 
 ### SwiftUI app (`macapp/`)
 
-- SwiftPM executable target `DeClaude` (macOS 14+), SwiftUI `@main` App; built by
+- SwiftUI `@main` App compiled with `swiftc -parse-as-library -O -target $(uname -m)-apple-macos14.0` by
   `scripts/build_mac_app.sh` into `macapp/build/DeClaude.app` with Info.plist (bundle id `dev.declaude.mac`,
   `CFBundleName DeClaude`, `LSMinimumSystemVersion 14.0`, `NSAppTransportSecurity` not needed for 127.0.0.1
-  HTTP) and ad-hoc signed.
+  HTTP) and ad-hoc signed. No SwiftPM package.
 - `APIClient`: `GET /api/state`, `/api/inspect`, `/api/manage`, `POST /api/manage` with header `X-Guard: 1`.
   v1 polls those every 2 s (events come with `/api/state`); `/api/stream` SSE is not used by v1.
   Base URL `DECLAUDE_API` env or `http://127.0.0.1:8898`.
@@ -178,7 +185,8 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
   mirrors the GTK page's controls against the same API actions (`/api/manage` `a` values and `gov` `op`s are
   unchanged). Confirmations for destructive actions; every POST goes through one helper that adds `X-Guard`.
 - Firewall controls and resource-cap controls are hidden/disabled on macOS with a one-line "not available on
-  macOS" note; Protection shows proxy rules, sandbox hide list (applied on next launch), restart inside guard.
+  macOS" note; Protection shows proxy rules, the sandbox hide list (applied only by `declaude run --sandbox`,
+  with the Chromium-sandbox tradeoff stated), and restart inside the guard (proxy-only).
 - Demo: works against `declaude serve --demo`; no special code.
 - Installer: the Darwin branch of `install.sh` (see Platform split).
 
@@ -199,7 +207,7 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
   memory; role/tree classification on synthetic process lists; `trash()` moves into `~/.Trash` in a tmp HOME;
   launch command contains proxy args/env and sandbox-exec profile denies each hidden dir; profile path is 0600;
   `desktop_home()` resolves to the Library path (via `DECLAUDE_*` overrides where the env allows).
-- Swift app: builds with `swift build`; no automated UI tests. Manual smoke against `--demo` and the real daemon.
+- Swift app: builds with `scripts/build_mac_app.sh` (`swiftc`); no automated UI tests. Manual smoke against `--demo` and the real daemon.
 
 ## Docs
 
@@ -212,5 +220,5 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
 - Exact ctypes struct layouts/constants for `libproc` and `sysctl` on arm64/x86_64, and whether to keep `seccomp`
   as `"?"`/`"0"`/renderer heuristic.
 - How much of the GTK UI's visual design to mirror in SwiftUI, and JSON decoding style.
-- Whether the `sandbox-exec` wrapper is verified against a real Claude Desktop launch before declaring it on;
-  if it breaks Claude, `declaude run --no-sandbox` (or policy off) must still launch through the proxy.
+- (Settled after live test) `sandbox-exec` breaks Chromium's own sandbox, so it is opt-in via `declaude run --sandbox`;
+  the default guarded launch is proxy-only with Chromium's sandbox on.

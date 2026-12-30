@@ -10,6 +10,13 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-30-macos-port-design.md`
 
+**Post-execution notes (this plan was executed; these differ from the plan text below):**
+- SwiftPM was dropped: `swift build` could not link its manifest with CLT 6.0.3 on x86_64. The app is built with `swiftc` in `scripts/build_mac_app.sh`; `Package.swift` does not exist.
+- macOS sandbox is opt-in (`declaude run --sandbox`) and passes Electron `--no-sandbox`; live testing showed sandbox-exec breaks Chromium's own sandbox. Default launch and `restart_claude` are proxy-only (design doc updated).
+- `launch` records `{pid, start, sandboxed}` in `CONF_DIR/last-launch.json`; `guard_state`/inspector check that record instead of a `sandbox-exec` parent process (execs in place).
+- `clear_cache` on macOS also allows `~/Library/Logs/Claude`; `govern.claude_bin` checks `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`; the LaunchAgent gets a PATH.
+- `declaude/libproc.py` only loads the dylib on darwin so the Linux suite still collects.
+
 ## Global Constraints
 
 - Linux behaviour must not change: Linux GTK app, nftables firewall, cgroup control, `gio trash`, `declaude run --sandbox` opt-in stay as they are.
