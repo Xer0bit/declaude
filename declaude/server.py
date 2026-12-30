@@ -35,6 +35,8 @@ def make_handler(policy, bus, stats, ext):
                 self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
             elif self.path == "/api/state":
                 self._json({"policy": policy.snapshot(), "events": bus.history()[-500:], "stats": stats()})
+            elif self.path == "/api/manage":
+                self._json(ext["manage"]())
             elif self.path == "/api/inspect":
                 self._json(ext["inspect"]())
             elif self.path == "/api/stream":
@@ -72,6 +74,8 @@ def make_handler(policy, bus, stats, ext):
                     policy.set_sandbox(b["key"], b["value"], b.get("dir")); self._json({"ok": True})
                 elif self.path == "/api/firewall":
                     self._json(ext["firewall"](b["action"]))
+                elif self.path == "/api/manage":
+                    self._json(ext["manage_do"](b))
                 elif self.path == "/api/fwport":
                     self._json(ext["fwport"](b["port"], bool(b["on"])))
                 elif self.path == "/api/restart":

@@ -7,9 +7,6 @@ gi.require_version("Adw", "1")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango, GObject, Graphene  # noqa: E402
 
-API = os.environ.get("DECLAUDE_API", "http://127.0.0.1:8898")
-SESSION_ENV = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")
-HOME = os.path.expanduser("~")
 
 CSS = """
 /* Claude Desktop palette, brand accent in red */
@@ -82,75 +79,9 @@ treeview{background:transparent;}
 """
 
 
-# ------------------------------------------------------------------ api
-def api(path, body=None, timeout=8):
-    req = urllib.request.Request(API + path, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"X-Guard": "1", "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())
-
-
-def ensure_daemon():
-    if os.environ.get("DECLAUDE_API"):      # pointed at a specific daemon (demo mode): never spawn another
-        return True
-    try:
-        api("/api/state", timeout=1.5)
-        return True
-    except Exception:
-        pass
-    subprocess.Popen([sys.executable, "-m", "declaude.cli", "serve"], start_new_session=True,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    for _ in range(40):
-        time.sleep(0.25)
-        try:
-            api("/api/state", timeout=1)
-            return True
-        except Exception:
-            continue
-    return False
-
-
-def short(p):
-    return (p or "").replace(HOME, "~")
-
-
-def fmt_bytes(n):
-    return f"{n} B" if n < 1024 else f"{n/1024:.1f} KB" if n < 1048576 else f"{n/1048576:.1f} MB"
-
-
-def fmt_dur(s):
-    if s is None: return "-"
-    s = int(s)
-    return f"{s}s" if s < 90 else f"{s//60}m" if s < 5400 else f"{s//3600}h{(s%3600)//60:02d}"
-
-
-def pill(text, kind):
-    l = Gtk.Label(label=text.upper(), valign=Gtk.Align.CENTER)
-    l.add_css_class("pill"); l.add_css_class(kind)
-    return l
-
-
-def lbl(text, *classes, xalign=0, wrap=False, sel=False):
-    l = Gtk.Label(label=text, xalign=xalign, wrap=wrap, selectable=sel)
-    for c in classes: l.add_css_class(c)
-    return l
-
-
-def tile(cap, big, sub=""):
-    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2); b.add_css_class("tile"); b.set_hexpand(True)
-    b.append(lbl(cap.upper(), "cap"))
-    big_l = lbl(big, "big"); b.append(big_l)
-    sub_l = lbl(sub, "sub", wrap=True); b.append(sub_l)
-    b.big, b.sub = big_l, sub_l
-    return b
-
-
-def page_scroller(child, clamp=980):
-    c = Adw.Clamp(maximum_size=clamp, tightening_threshold=clamp - 100, margin_top=18, margin_bottom=28, margin_start=18, margin_end=18)
-    c.set_child(child)
-    s = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
-    s.set_child(c)
-    return s
+from .ui_common import *  # noqa: F401,F403,E402
+from .ui_common import esc, ago, icon_btn, text_btn  # noqa: E402
+from .manage_ui import ManageUI  # noqa: E402
 
 
 class Spark(Gtk.Widget):
@@ -193,13 +124,15 @@ class Chart(Gtk.Box):
 
 # ------------------------------------------------------------------ window
 PAGES = [("overview", "Overview", "security-high-symbolic"), ("findings", "Findings", "dialog-warning-symbolic"),
-         ("resources", "Resources", "utilities-system-monitor-symbolic"), ("access", "Access", "folder-symbolic"),
-         ("network", "Network", "network-wired-symbolic"), ("protection", "Protection", "emblem-system-symbolic")]
+         ("sessions", "Sessions", "media-playback-start-symbolic"), ("resources", "Resources", "utilities-system-monitor-symbolic"),
+         ("access", "Access", "folder-symbolic"), ("permissions", "Permissions", "security-medium-symbolic"),
+         ("brain", "Brain & caches", "drive-harddisk-symbolic"), ("network", "Network", "network-wired-symbolic"),
+         ("protection", "Protection", "emblem-system-symbolic")]
 CAT_TITLES = {"secrets": "Secrets and credentials", "browser": "Browser", "files": "Files and folders", "exec": "Running code",
               "network": "Network", "cost": "Resource cost", "isolation": "Isolation", "persistence": "Persistence"}
 
 
-class Win(Adw.ApplicationWindow):
+class Win(ManageUI, Adw.ApplicationWindow):
     def __init__(self, app, start_page="overview"):
         super().__init__(application=app, title="DeClaude", default_width=1240, default_height=820)
         self.data, self.state = None, None
@@ -252,7 +185,7 @@ class Win(Adw.ApplicationWindow):
 
     def build_pages(self):
         self.pages = {}
-        heads = {"overview": "Overview", "findings": "Findings", "resources": "Resources", "access": "Access", "network": "Network", "protection": "Protection"}
+        heads = {"overview": "Overview", "findings": "Findings", "sessions": "Sessions", "resources": "Resources", "access": "Access", "permissions": "Permissions", "brain": "Brain & caches", "network": "Network", "protection": "Protection"}
         for pid, _, _ in PAGES:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
             self.pages[pid] = box
@@ -263,12 +196,18 @@ class Win(Adw.ApplicationWindow):
 
     # ---------------- polling
     def poll(self):
+        n = 0
         while True:
             try:
                 d = api("/api/inspect"); s = api("/api/state")
-                GLib.idle_add(self.refresh, d, s)
+                mg = None
+                if n % 3 == 0 or self.force_mg:
+                    self.force_mg = False
+                    mg = api("/api/manage", timeout=25)
+                GLib.idle_add(self.refresh, d, s, mg)
             except Exception as e:
                 GLib.idle_add(self.offline, str(e))
+            n += 1
             time.sleep(2)
 
     def scroll_top(self):
@@ -285,7 +224,7 @@ class Win(Adw.ApplicationWindow):
         if self.sig.get(key) == h: return False
         self.sig[key] = h; return True
 
-    def refresh(self, d, s):
+    def refresh(self, d, s, mg=None):
         self.data, self.state = d, s
         self.live.set_label("MONITORING"); self.live.remove_css_class("off"); self.live.add_css_class("run")
         if not d.get("snap"):          # daemon is up but has not taken its first sample yet
@@ -298,6 +237,8 @@ class Win(Adw.ApplicationWindow):
                 fn(*args)
             except Exception:
                 print(f"[declaude] {fn.__name__} failed:\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+        if mg:
+            self.update_manage(mg)
         if first:
             GLib.idle_add(self.scroll_top); GLib.timeout_add(1500, self.scroll_top)   # again once content has grown
         f = d["access"]["findings"] if d.get("access") else []
@@ -423,6 +364,7 @@ class Win(Adw.ApplicationWindow):
         b = self.pages["resources"]
         b.append(lbl("Where the CPU and memory go. CPU is measured as a delta between samples (not a lifetime average); memory is PSS, so shared pages are counted once.", "sub", wrap=True))
         self.res_chart = Chart(150); b.append(self.res_chart)
+        self.ctl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12); b.append(self.ctl_box)
         b.append(lbl("BY ROLE", "section")); self.roles_grp = Adw.PreferencesGroup(); b.append(self.roles_grp)
         b.append(lbl("EVERY PROCESS", "section"))
         self.store = Gtk.ListStore(int, str, float, float, int, str, str, str, str)
@@ -436,6 +378,7 @@ class Win(Adw.ApplicationWindow):
             if i in (2, 3):
                 c.set_cell_data_func(r, lambda col, cell, model, it, k: cell.set_property("text", f"{model[it][k]:.1f}"), i)
             c.set_sort_column_id(i); tv.append_column(c)
+        b.append(self.make_procbar(tv))
         sw = Gtk.ScrolledWindow(min_content_height=420, vexpand=True, hscrollbar_policy=Gtk.PolicyType.AUTOMATIC); sw.set_child(tv)
         fr = Gtk.Frame(); fr.set_child(sw); b.append(fr)
         self.store.set_sort_column_id(2, Gtk.SortType.DESCENDING)
@@ -687,11 +630,11 @@ class Win(Adw.ApplicationWindow):
 
 
 class App(Adw.Application):
-    def __init__(self, screenshot=None, page="overview"):
+    def __init__(self, screenshot=None, page="overview", selftest=False):
         from gi.repository import Gio
         super().__init__(application_id="dev.declaude.App",
-                         flags=Gio.ApplicationFlags.NON_UNIQUE if screenshot else Gio.ApplicationFlags.DEFAULT_FLAGS)
-        self.screenshot, self.page = screenshot, page
+                         flags=Gio.ApplicationFlags.NON_UNIQUE if (screenshot or selftest) else Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.screenshot, self.page, self.selftest = screenshot, page, selftest
 
     def do_activate(self):
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
@@ -701,6 +644,39 @@ class App(Adw.Application):
         win = Win(self, self.page); win.present()
         if self.screenshot:
             GLib.timeout_add(7000, self.shoot, win)
+        if self.selftest:
+            GLib.timeout_add(9000, self.run_selftest, win)
+
+    def run_selftest(self, win):
+        """Click every control on every page against the DEMO daemon, auto-accepting confirm dialogs.
+        Python exceptions inside GTK callbacks are printed to stderr by PyGObject; the caller greps for them."""
+        ManageUI.confirm = lambda self_, heading, body, label, on_yes, destructive=True: on_yes()
+        def walk(w):
+            c = w.get_first_child()
+            while c:
+                yield c
+                yield from walk(c)
+                c = c.get_next_sibling()
+        tot = {"buttons": 0, "switches": 0, "combos": 0, "entries": 0}
+        for pid, _, _ in PAGES:
+            win.go_page(pid)
+            if pid == "resources":
+                win.tv.get_selection().select_path(Gtk.TreePath.new_first())
+            for w in list(walk(win.stack.get_child_by_name(pid))) + (list(walk(win.procbar_holder)) if False else []):
+                try:
+                    if isinstance(w, Adw.SwitchRow):
+                        w.set_active(not w.get_active()); tot["switches"] += 1
+                    elif isinstance(w, Adw.ComboRow):
+                        n = w.get_model().get_n_items(); w.set_selected((w.get_selected() + 1) % n); tot["combos"] += 1
+                    elif isinstance(w, Adw.EntryRow):
+                        w.set_text("Bash(ls:*)"); w.emit("apply"); tot["entries"] += 1
+                    elif isinstance(w, Gtk.Button) and w.get_sensitive() and w.get_mapped() is not None:
+                        w.emit("clicked"); tot["buttons"] += 1
+                except Exception as e:
+                    print(f"SELFTEST-ERROR on {pid}: {type(w).__name__}: {e}", file=sys.stderr, flush=True)
+        print("SELFTEST-DONE", tot, flush=True)
+        GLib.timeout_add(1500, lambda: (self.quit(), False)[1])
+        return False
 
     def shoot(self, win, tries=0):
         w, h = win.get_width(), win.get_height()
@@ -717,7 +693,7 @@ class App(Adw.Application):
         print("screenshot", self.screenshot, w, h, flush=True); self.quit(); return False
 
 
-def main(screenshot=None, page="overview"):
+def main(screenshot=None, page="overview", selftest=False):
     if not ensure_daemon():
         print("could not start the guard daemon", file=sys.stderr); return 1
-    return App(screenshot, page).run([])
+    return App(screenshot, page, selftest).run([])

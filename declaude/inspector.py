@@ -39,7 +39,7 @@ def _stat(pid):
         return None
     head, _, rest = s.rpartition(")")
     f = rest.split()
-    return {"ppid": int(f[1]), "ticks": int(f[11]) + int(f[12]), "threads": int(f[17]), "start": int(f[19])}
+    return {"ppid": int(f[1]), "ticks": int(f[11]) + int(f[12]), "threads": int(f[17]), "start": int(f[19]), "state": rest.split()[0]}
 
 
 def _all_procs():
@@ -78,9 +78,12 @@ def _role(pid, cmd, exe, parent_role):
     if "/claude-code/" in exe or base == "claude" or exe.endswith("/.local/bin/claude"):
         return "claude code", "Agent session: reads/edits files and runs shell commands in its working directory"
     if parent_role in ("claude code", "mcp server", "tool call", "mcp?"):
-        if base in ("node", "python3", "python", "uv", "npx", "bun", "deno") or "mcp" in cmd.lower():
+        # An MCP server is started directly by an agent session (or is plainly an MCP program). Anything deeper,
+        # such as the workers a test runner forks, is a tool call, not a server.
+        interp = base in ("node", "python3", "python", "uv", "npx", "bun", "deno")
+        if "mcp" in cmd.lower() or (interp and parent_role == "claude code"):
             return "mcp server", "Tool server started by a session; runs with your user's permissions"
-        return "tool call", "Subprocess started by the agent (shell, grep, git, docker, ...)"
+        return "tool call", "Subprocess started by the agent (shell, grep, git, test runner, docker, ...)"
     return base, ""
 
 
@@ -137,7 +140,7 @@ class Sampler:
             if "/claude-code/" in exe or os.path.basename(exe) == "claude":
                 pass
             tree[pid] = {"pid": pid, "ppid": procs[pid]["ppid"], "role": role, "why": why, "exe": exe, "cmd": mask_cmd(cmd)[:220],
-                         "stale_binary": pid in deleted}
+                         "stale_binary": pid in deleted, "state": procs[pid]["state"]}
             order.append(pid)
             for c in kids.get(pid, []):
                 stack.append((c, role))

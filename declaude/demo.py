@@ -110,3 +110,57 @@ def inspect():
     return {"snap": snap, "access": access(snap), "history": history(snap), "firewall": firewall(),
             "guard": {"running": True, "pid": 4100, "in_scope": True, "proxied": True, "sandboxed": True, "fake_machine_id": True},
             "now": time.time(), "disk_busy": False}
+
+
+def manage_state():
+    now = time.time(); snap = snapshot()
+    sess = [p for p in snap["procs"] if p["role"] == "claude code"]
+    prompts = ["add rate limiting to the billing endpoints", "why is the checkout test flaky on CI", "migrate the terraform state to the new backend"]
+    active = [{"pid": p["pid"], "cwd": p["cwd"], "age_s": p["age_s"], "cpu": p["cpu"], "pss_mb": p["pss_mb"], "children": 4 + i,
+               "session_id": f"a1b2c3d{i}-0000-4000-8000-00000000000{i}", "transcript": None, "transcript_kb": [4200, 18800, 960][i],
+               "last_active": now - [40, 310, 2700][i], "first_prompt": prompts[i], "branch": ["feature/limits", "main", "infra/state"][i], "origin": "Claude Desktop"}
+              for i, p in enumerate(sess)]
+    recent = [{"path": f"/home/dev/.claude/projects/x/{i}.jsonl", "session_id": f"f0e9d8c{i}-1111-4000-8000-0000000000{i:02d}", "mtime": now - 3600 * (i * 5 + 1),
+               "kb": 300 + i * 410, "cwd": ["/home/dev/code/webapp", "/home/dev/code/billing-api", "/home/dev/code/infra"][i % 3],
+               "first_prompt": ["refactor the auth middleware", "write a migration for invoice states", "explain this stack trace", "bump dependencies and fix types",
+                                "add pagination to the orders list", "why does the build take 9 minutes"][i % 6], "branch": "main"} for i in range(8)]
+    projects = [{"dir": "-home-dev-code-billing-api", "path": "x", "sessions": 142, "bytes": 2_480_000_000, "newest": now - 600, "cwd": "/home/dev/code/billing-api"},
+                {"dir": "-home-dev-code-webapp", "path": "x", "sessions": 96, "bytes": 1_310_000_000, "newest": now - 90, "cwd": "/home/dev/code/webapp"},
+                {"dir": "-home-dev-code-infra", "path": "x", "sessions": 41, "bytes": 640_000_000, "newest": now - 86400 * 3, "cwd": "/home/dev/code/infra"}]
+    memory = ([{"kind": "global instructions", "path": "/home/dev/.claude/CLAUDE.md", "project": None, "bytes": 1840, "mtime": now - 86400 * 9, "preview": "Prefer small diffs. Run the test suite before claiming a fix. Never touch the production config."}] +
+              [{"kind": "auto memory", "path": f"/home/dev/.claude/projects/p/memory/m{i}.md", "project": "billing-api", "bytes": 600 + i * 90, "mtime": now - 86400 * (i + 1),
+                "preview": ["Team uses pnpm, not npm.", "Invoices move draft -> open -> paid; never skip a state.", "CI needs the STRIPE_TEST key from the vault."][i % 3]} for i in range(3)] +
+              [{"kind": "project instructions", "path": "/home/dev/code/webapp/CLAUDE.md", "project": "/home/dev/code/webapp", "bytes": 2600, "mtime": now - 86400 * 20, "preview": "React 19 app. Components in src/ui. Run pnpm test before committing."}])
+    caches = [{"id": "d_web", "label": "Web cache", "paths": ["~/.config/Claude/Cache"], "bytes": 1_560_000_000, "tier": "cache", "needs_closed": True, "blocked_now": True, "why": "Pages, scripts and assets the app downloaded. Rebuilt on demand.", "recoverable": False},
+              {"id": "d_gpu", "label": "GPU shader caches", "paths": ["~/.config/Claude/GPUCache"], "bytes": 22_000_000, "tier": "cache", "needs_closed": True, "blocked_now": True, "why": "Compiled graphics shaders. Rebuilt on demand.", "recoverable": False},
+              {"id": "d_crash", "label": "Crash dumps", "paths": ["~/.config/Claude/Crashpad/completed"], "bytes": 38_000_000, "tier": "logs", "needs_closed": True, "blocked_now": True, "why": "Memory dumps and reports queued for upload to the vendor.", "recoverable": False},
+              {"id": "d_logs", "label": "App logs", "paths": ["~/.config/Claude/logs"], "bytes": 61_000_000, "tier": "logs", "needs_closed": True, "blocked_now": True, "why": "Claude Desktop's own logs, including connection and device-registry chatter.", "recoverable": False},
+              {"id": "c_env", "label": "Session environments", "paths": ["~/.claude/session-env"], "bytes": 1_900_000, "tier": "privacy", "needs_closed": False, "blocked_now": False, "why": "Per-session environment captures. Can contain variable values.", "recoverable": False},
+              {"id": "c_paste", "label": "Paste cache", "paths": ["~/.claude/paste-cache"], "bytes": 140_000, "tier": "privacy", "needs_closed": False, "blocked_now": False, "why": "Large text you pasted into sessions.", "recoverable": False},
+              {"id": "c_filehist", "label": "Edit history", "paths": ["~/.claude/file-history"], "bytes": 101_000_000, "tier": "history", "needs_closed": False, "blocked_now": False, "why": "Backups of files agents edited. Needed to rewind a session; recoverable from Trash.", "recoverable": True},
+              {"id": "c_prompts", "label": "Prompt history", "paths": ["~/.claude/history.jsonl"], "bytes": 1_200_000, "tier": "history", "needs_closed": False, "blocked_now": False, "why": "Every prompt you typed. Recoverable from Trash.", "recoverable": True}]
+    pf = {"bools": {"coworkBrowserToolsEnabled": {"value": True, "why": "Lets Claude drive a browser from Cowork."}, "coworkWebSearchEnabled": {"value": True, "why": "Lets Cowork search the web."},
+                    "coworkScheduledTasksEnabled": {"value": True, "why": "Cowork can run tasks on a schedule without you present."}, "ccdScheduledTasksEnabled": {"value": False, "why": "Claude Code can run scheduled tasks without you present."}},
+          "bypass_opted_in": True, "bypass_accounts": 1, "browser_paired": "Work browser",
+          "lists": {"launchPreviewAllowedOrigins": ["https://app.example.com", "https://checkout.example.com"], "launchPreviewLocalNetworkAccessOrigins": ["https://staging.example.com"],
+                    "remoteControlExcludedFolders": ["/home/dev/.ssh", "/home/dev/Documents"], "remoteControlPinnedFolders": ["/home/dev/code/webapp"]},
+          "remote_device": "dev-laptop", "path": "~/.config/Claude/claude_desktop_config.json"}
+    presets = {k: {"title": v[0], "desc": v[1], "rules": v[2], "applied": k == "secrets"} for k, v in __import__("declaude.manage", fromlist=["PRESETS"]).PRESETS.items()}
+    settings = {"path": "~/.claude/settings.json", "defaultMode": "default", "allow": [], "deny": list(presets["secrets"]["rules"]), "ask": [], "bypass_disabled": False,
+                "hooks_disabled": False, "denied_mcp": ["browser-tools"], "presets": presets, "backups": ["~/.config/declaude/backups/x"]}
+    return {"running": True, "sessions": {"active": active, "recent": recent, "projects": projects, "totals": {"sessions": 279, "bytes": 4_430_000_000, "projects": 12}},
+            "memory": memory, "caches": caches, "desktop": pf, "settings": settings,
+            "project_rules": [{"cwd": "/home/dev/code/webapp", "file": "settings.local.json", "allow": ["Bash(npm run test:*)", "Bash(git diff:*)", "Read(./src/**)", "Edit(./src/**)"]}],
+            "scope": {"scopes": 2, "frozen": False, "memory_current": 1_900_000_000, "memory_high": None, "pids": 61, "controllers": ["cpu", "memory", "pids"]},
+            "orphans": [{"pid": 4417, "cmd": "node /home/dev/.claude/mcp/files/server.mjs", "pss_mb": 38.0, "age_s": 21000}],
+            "pending": {"clear": [], "prefs": []}, "now": now}
+
+
+def manage_do(b):
+    """Acknowledge management actions without touching anything; return realistic payloads for the ones the UI reads back."""
+    a = b.get("a")
+    if a == "memory_read":
+        return {"text": "# Demo memory file\n\nThis is fictional content shown by demo mode.\n\n- Prefer small diffs\n- Run the tests before claiming a fix\n"}
+    if a == "trash_old":
+        return {"files": 12, "bytes": 520_000_000, "dry_run": bool(b.get("dry_run", True))}
+    return {"ok": True, "demo": True, "note": "Demo mode: nothing was changed"}

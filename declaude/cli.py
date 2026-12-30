@@ -15,6 +15,8 @@ def cmd_serve(a):
 
 def cmd_run(a):
     """Start Claude Desktop inside the guard (scope + proxy + firewall + sandbox). Quit Claude first."""
+    from . import manage
+    print("declaude: applied queued changes:", manage.apply_pending()) if (manage.pending()["clear"] or manage.pending()["prefs"]) else None
     sb = Policy().snapshot()["sandbox"]
     hide = a.hide or [d for d, on in sb["hide"].items() if on]
     if a.no_firewall or a.user_data_dir:
@@ -27,7 +29,7 @@ def cmd_run(a):
 
 def cmd_app(a):
     from .app import main as app_main
-    sys.exit(app_main(a.screenshot, a.page))
+    sys.exit(app_main(a.screenshot, a.page, a.selftest))
 
 
 def main():
@@ -42,7 +44,7 @@ def main():
     r.add_argument("--user-data-dir", help="separate Electron profile (testing)")
     r.add_argument("--no-firewall", action="store_true", help="skip the egress firewall (proxy only)")
     r.add_argument("args", nargs="*"); r.set_defaults(f=cmd_run)
-    g = sp.add_parser("app"); g.add_argument("--screenshot"); g.add_argument("--page", default="overview"); g.set_defaults(f=cmd_app)
+    g = sp.add_parser("app"); g.add_argument("--screenshot"); g.add_argument("--page", default="overview"); g.add_argument("--selftest", action="store_true"); g.set_defaults(f=cmd_app)
     a = ap.parse_args(); a.f(a)
 
 

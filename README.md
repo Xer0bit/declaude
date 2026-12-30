@@ -15,21 +15,37 @@ Linux app, not a browser tab and not another Electron app.
 
 ## What you get
 
-- **See everything.** Every process Claude runs, with real CPU (sampled deltas, not lifetime averages) and real memory (PSS),
-  grouped by role: desktop main, renderers, agent sessions, MCP servers, tool calls.
-- **See what it can touch.** Folders agents work in, tool permissions, auto-run hooks, MCP servers and which secrets they are
-  handed, browser pairing, native messaging hosts, open ports, SSH agent exposure, data kept on disk.
-- **See where it connects.** Every host, grouped by capability (browser bridge, crash reports, connectors, updates, ...),
-  attributed to the process that made the connection.
-- **Block it.** One switch per capability. A per-app firewall drops everything that does not go through the guard proxy.
-- **Mask your machine.** Claude sees a fake machine ID and hostname, and empty folders where your secrets live.
+**See it**
+- Every process Claude runs, with real CPU (sampled deltas, not lifetime averages) and real memory (PSS), grouped by role: desktop main, renderers, agent sessions, MCP servers, tool calls.
+- What it can touch: folders agents work in, tool permissions, auto-run hooks, MCP servers and which secrets they are handed, browser pairing, native messaging hosts, open ports, SSH agent exposure.
+- Where it connects: every host, grouped by capability, attributed to the process that made the connection.
+
+**Manage it** (things Claude gives you no screen for)
+- **Sessions.** Live agent sessions with pause, resume, end, and a copyable `claude --resume` command. History across every project, with transcripts you can trash singly or by age.
+- **Processes.** Pause, resume, lower the priority of, or end any process in Claude's tree. Freeze all of Claude instantly with nothing lost. Cap its memory and CPU as one unit. End leftover MCP servers whose session is gone.
+- **Permissions.** Claude Desktop's *internal* settings in one place (bypass-permissions opt-in, browser pairing, scheduled tasks, web search, remote-control folders, preview-browser origins) and Claude Code's rules (deny presets for secrets, shell network access and destructive commands; block bypass mode; disable hooks; deny individual MCP servers; revoke project pre-approvals). Every edit is backed up and undoable.
+- **Brain and caches.** Memory files agents read at session start (view, trash), prompt and edit history, and the app's caches, logs and crash dumps, with sizes, what each is, and whether it is recoverable.
+
+**Block it**
+- One switch per network capability. A per-app firewall drops everything that does not go through the guard proxy.
+- Claude sees a fake machine ID and hostname, and empty folders where your secrets live.
 
 <p align="center">
-<img src="docs/screenshots/access.png" width="430" alt="Access">
-<img src="docs/screenshots/network.png" width="430" alt="Network">
+<img src="docs/screenshots/sessions.png" width="430" alt="Sessions">
+<img src="docs/screenshots/permissions.png" width="430" alt="Permissions">
+<img src="docs/screenshots/brain.png" width="430" alt="Brain and caches">
 <img src="docs/screenshots/resources.png" width="430" alt="Resources">
+<img src="docs/screenshots/access.png" width="430" alt="Access">
 <img src="docs/screenshots/protection.png" width="430" alt="Protection">
 </p>
+
+### How management stays safe
+
+- Nothing irreplaceable is deleted: transcripts, memory files and history go to the system Trash. Only regenerable caches are removed outright, and never through symlinks.
+- Every settings edit makes a timestamped backup first, and **Undo** restores it.
+- Claude Desktop rewrites its own config while it runs, so edits to it are queued and applied after it has fully closed, during a restart from DeClaude. Cache clears for Desktop work the same way.
+- Signals and cgroup writes go only to processes in Claude's own tree, re-checked against the program path to avoid pid reuse. The one privileged write (CPU ceiling) is limited to a short list of files inside Claude's own cgroup.
+- The API takes no client-supplied paths except transcripts and known memory files, and only under Claude's own folders.
 
 ## Install
 
@@ -63,6 +79,8 @@ so Chromium cannot create its sandbox and aborts. `--no-sandbox` is never used.
 
 Ubuntu 26.04, GNOME/Wayland, Claude Desktop 45.8.2:
 
+- Management layer: 28 tests (real files, real signals to a real process, a real `gio trash` round trip). Freeze took a busy loop from 100% to 0% CPU and back; a 25% CPU ceiling held it at 26%; a memory ceiling applied. Cache clears never follow symlinks, and every path-traversal or out-of-tree attempt is refused.
+- UI wiring: a self-test opens every page and clicks every button, switch, dropdown and entry (confirm dialogs auto-accepted, against the demo daemon only) with no errors.
 - Restarted inside the guard and read back from the live process: proxied, fake machine ID, renderers `Seccomp: 2`, cgroup covered by the kernel rule.
 - A shell moved into Claude's real cgroup: direct HTTPS blocked, raw `:5432` blocked, proxied request fine, git over SSH fine; a shell outside the cgroup unaffected.
 - Live traffic from the real app: browser-bridge and Datadog log upload attempts refused; API, claude.ai, MCP hosts, GitHub and npm allowed.
@@ -70,6 +88,11 @@ Ubuntu 26.04, GNOME/Wayland, Claude Desktop 45.8.2:
 - `python3 -m pytest -q tests`
 
 ## Limits
+
+- Edits to Claude Desktop's own config are queued until a restart from DeClaude. That path is unit-tested but was not exercised against a live restart, to avoid ending real sessions again.
+- Claude Code rule edits apply immediately; new sessions are guaranteed to pick them up. Enforcement is Claude Code's own.
+- A CPU ceiling needs administrator rights because the cpu controller is not delegated to users.
+- `Pause` stops the agent process; tool processes it already started keep running. Use *Freeze everything* to stop the whole tree.
 
 - Only hostnames are visible, never encrypted content. Two things on one host (crash reports and chat on claude.ai) cannot be told apart.
 - Claude's own permission prompts for apps (files, shell, screen) happen inside Claude and are not intercepted.
