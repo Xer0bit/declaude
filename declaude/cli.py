@@ -1,0 +1,50 @@
+"""declaude CLI.
+
+  declaude serve                 start proxy (8899) + dashboard (8898)
+  declaude run [--sandbox]       launch Claude Desktop through the proxy
+"""
+import argparse, sys
+from .policy import Policy
+from . import sandbox
+
+
+def cmd_serve(a):
+    from .daemon import Daemon
+    Daemon(a.proxy_port, a.ui_port, demo=a.demo).run()
+
+
+def cmd_run(a):
+    """Start Claude Desktop inside the guard (scope + proxy + firewall + sandbox). Quit Claude first."""
+    sb = Policy().snapshot()["sandbox"]
+    hide = a.hide or [d for d, on in sb["hide"].items() if on]
+    if a.no_firewall or a.user_data_dir:
+        sys.exit(sandbox.run(f"127.0.0.1:{a.proxy_port}", a.sandbox, hide,
+                             (a.fake_hostname if sb["hostname"] else None), a.args, a.user_data_dir, fake_id=sb["machine_id"]))
+    sandbox.launch_guarded(a.proxy_port, a.sandbox, hide, (a.fake_hostname if sb["hostname"] else None),
+                           sb["machine_id"], True, a.args)
+    print("declaude: Claude started inside the guard (scope declaude-claude, firewall loaded)")
+
+
+def cmd_app(a):
+    from .app import main as app_main
+    sys.exit(app_main(a.screenshot, a.page))
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="declaude")
+    ap.add_argument("--proxy-port", type=int, default=8899)
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    s = sp.add_parser("serve"); s.add_argument("--ui-port", type=int, default=8898); s.add_argument("--demo", action="store_true", help="serve fictional data (no /proc, no firewall)"); s.set_defaults(f=cmd_serve)
+    r = sp.add_parser("run")
+    r.add_argument("--sandbox", action="store_true", help="namespace sandbox: fake machine-id/hostname, hide secret dirs")
+    r.add_argument("--hide", action="append", help="extra $HOME-relative dir to hide (repeatable)")
+    r.add_argument("--fake-hostname", default="guarded-host")
+    r.add_argument("--user-data-dir", help="separate Electron profile (testing)")
+    r.add_argument("--no-firewall", action="store_true", help="skip the egress firewall (proxy only)")
+    r.add_argument("args", nargs="*"); r.set_defaults(f=cmd_run)
+    g = sp.add_parser("app"); g.add_argument("--screenshot"); g.add_argument("--page", default="overview"); g.set_defaults(f=cmd_app)
+    a = ap.parse_args(); a.f(a)
+
+
+if __name__ == "__main__":
+    main()

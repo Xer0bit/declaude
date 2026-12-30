@@ -1,0 +1,192 @@
+"""The guard daemon: proxy + policy + event bus + inspector sampler + firewall control, behind one local API."""
+import asyncio, json, os, signal, threading, time
+from pathlib import Path
+from .policy import Policy, CONF_DIR
+from .events import Bus
+from .proxy import Proxy
+from .server import serve
+from . import inspector as I, firewall as fw, sandbox
+
+PROXY_PORT = 8899
+UI_PORT = 8898
+
+
+class Daemon:
+    def __init__(self, proxy_port=PROXY_PORT, ui_port=UI_PORT, demo=False):
+        self.demo = demo
+        self.proxy_port, self.ui_port = proxy_port, ui_port
+        self.policy, self.bus = Policy(), Bus()
+        self.sampler = I.Sampler()
+        self.snap = None
+        self.access = None
+        self.fw_cache = (0, {"active": False})
+        self.lock = threading.Lock()
+        self.restarting = False
+        self.fw_have = set()          # cgroup ids the kernel rule currently covers
+        self.fw_on = False
+        self.drops_base = [0, 0]       # counters survive atomic reloads
+        self.fw_lock = threading.Lock()
+
+    # --- background sampling
+    def _loop(self):
+        n = 0
+        while True:
+            try:
+                snap = self.sampler.sample()
+                with self.lock:
+                    self.snap = snap
+                if n % 3 == 0 or self.access is None:
+                    acc = I.access_snapshot(snap)
+                    with self.lock:
+                        self.access = acc
+            except Exception as e:  # keep sampling no matter what
+                with self.lock:
+                    self.err = repr(e)
+            n += 1
+            time.sleep(2)
+
+    def _fw_watch(self):
+        """Keep the firewall covering every Claude scope. Claude re-parents itself into its own cgroup right after
+        start, so new scopes must be added fast. Polling a directory listing every 100 ms is cheap; nft only runs
+        when something actually changed."""
+        last_status = 0.0
+        first = True
+        while True:
+            try:
+                now = time.time()
+                if now - last_status > 2.0:
+                    st = fw.status(); last_status = now
+                    self.fw_on = bool(st.get("active"))
+                    # on daemon start, distrust whatever table is already loaded and re-apply current policy once
+                    self.fw_have = set() if first else (set(st.get("covered_ids", [])) if self.fw_on else set())
+                    first = False
+                if self.fw_on:
+                    paths = fw.claude_cgroups()
+                    want = {fw.cgroup_id(p) for p in paths} - {None}
+                    if want != self.fw_have and want:
+                        with self.fw_lock:
+                            old = fw.status()
+                            if old.get("active"):
+                                self.drops_base[0] += old.get("drops_packets", 0); self.drops_base[1] += old.get("drops_bytes", 0)
+                            fw.install(paths, self.proxy_port, self.policy.firewall_ports())
+                            self.fw_have = set(want)
+                            last_status = 0.0
+                            self.fw_cache = (0, {})
+            except Exception as e:
+                self.err = f"fw_watch: {e!r}"
+            time.sleep(0.1)
+
+    def firewall_status(self):
+        t, v = self.fw_cache
+        if time.time() - t > 3:
+            try:
+                v = fw.status()
+            except Exception as e:
+                v = {"active": False, "error": str(e)}
+            if v.get("active"):
+                v["drops_packets"] = v.get("drops_packets", 0) + self.drops_base[0]
+                v["drops_bytes"] = v.get("drops_bytes", 0) + self.drops_base[1]
+                try:
+                    v["drops"] = fw.recent_drops(10)
+                except Exception:
+                    v["drops"] = []
+            self.fw_cache = (time.time(), v)
+        return v
+
+    def guard_state(self, snap):
+        """Is the *running* Claude actually inside the guard? Read from the process, not from our config."""
+        mains = [p for p in (snap or {}).get("procs", []) if p["role"] == "desktop main"]
+        if not mains:
+            return {"running": False}
+        pid = mains[0]["pid"]
+        cg = I._read(f"/proc/{pid}/cgroup")
+        cmd = I._read(f"/proc/{pid}/cmdline").replace("\0", " ")
+        cgpath = next((l[3:] for l in cg.splitlines() if l.startswith("0::")), "")
+        cid = fw.cgroup_id(cgpath.lstrip("/")) if cgpath else None
+        in_scope = bool(cid and cid in (self.firewall_status().get("covered_ids") or []))
+        proxied = f"--proxy-server=http://127.0.0.1:{self.proxy_port}" in cmd
+        try:
+            ns_other = os.readlink(f"/proc/{pid}/ns/uts") != os.readlink("/proc/self/ns/uts")
+        except OSError:
+            ns_other = False
+        fake_id = I._read(f"/proc/{pid}/root/etc/machine-id").strip() != I._read("/etc/machine-id").strip() and bool(I._read(f"/proc/{pid}/root/etc/machine-id"))
+        return {"running": True, "pid": pid, "in_scope": in_scope, "proxied": proxied, "sandboxed": ns_other, "fake_machine_id": fake_id}
+
+    def inspect(self):
+        with self.lock:
+            snap, acc = self.snap, self.access
+        fws = self.firewall_status()
+        return {"snap": snap, "access": acc, "history": self.sampler.history[-150:], "firewall": fws,
+                "guard": self.guard_state(snap), "now": time.time(), "disk_busy": I._disk["busy"]}
+
+    # --- actions
+    def firewall_action(self, action):
+        if action == "enable":
+            fw.install(proxy_port=self.proxy_port, allow_ports=self.policy.firewall_ports())
+            self.fw_on = True
+        elif action == "disable":
+            fw.remove(); self.fw_on = False; self.fw_have = set(); self.drops_base = [0, 0]
+        else:
+            raise ValueError(action)
+        self.fw_cache = (0, {})
+        return {"ok": True, "status": self.firewall_status()}
+
+    def set_fw_port(self, port, on):
+        self.policy.set_port(port, on)
+        if self.fw_on:
+            self.fw_have = set()      # force the watcher to reload with the new allowlist
+        return {"ok": True}
+
+    def restart_claude(self, confirm, env=None):
+        """Quit Claude Desktop (ends its agent sessions, which can be resumed) and start it inside the guard."""
+        if not confirm:
+            raise ValueError("confirm required")
+        with self.lock:
+            snap = self.snap
+        mains = [p["pid"] for p in (snap or {}).get("procs", []) if p["role"] == "desktop main"]
+        sessions = [{"cwd": p["cwd"], "pid": p["pid"]} for p in (snap or {}).get("procs", []) if p["role"] == "claude code"]
+        (CONF_DIR / "last-sessions.json").write_text(json.dumps({"ts": time.time(), "sessions": sessions}, indent=1))
+        for pid in mains:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        for _ in range(60):  # up to 12 s for a clean exit
+            if not any(os.path.exists(f"/proc/{pid}") for pid in mains):
+                break
+            time.sleep(0.2)
+        left = [pid for pid in mains if os.path.exists(f"/proc/{pid}")]
+        if left:
+            return {"ok": False, "error": f"Claude did not exit cleanly (pids {left}); not forcing it"}
+        sb = self.policy.snapshot()["sandbox"]
+        hide = [d for d, on in sb["hide"].items() if on]
+        sandbox.launch_guarded(self.proxy_port, True, hide, "guarded-host" if sb["hostname"] else None, sb["machine_id"], env_extra=env)
+        return {"ok": True, "ended_sessions": sessions}
+
+    # --- run
+    def run(self):
+        if self.demo:
+            from . import demo
+            self.bus.ring.extend(demo.events())
+            ext = {"inspect": demo.inspect, "firewall": lambda a: {"ok": True}, "restart": lambda c, e=None: {"ok": True}, "fwport": lambda p, o: {"ok": True}}
+            serve(self.policy, self.bus, lambda: {}, ext, port=self.ui_port)
+            print(f"declaude DEMO daemon (fictional data): api http://127.0.0.1:{self.ui_port}", flush=True)
+            import time as _t
+            while True: _t.sleep(3600)
+        threading.Thread(target=self._loop, daemon=True).start()
+        threading.Thread(target=self._fw_watch, daemon=True).start()
+        ext = {"inspect": self.inspect, "firewall": self.firewall_action, "restart": self.restart_claude, "fwport": self.set_fw_port}
+        stats = lambda: {"conns": len(self.bus.history())}
+        serve(self.policy, self.bus, stats, ext, port=self.ui_port)
+        proxy = Proxy(self.policy, self.bus, port=self.proxy_port)
+
+        async def main():
+            s = await proxy.start()
+            async with s:
+                await s.serve_forever()
+
+        print(f"declaude daemon: proxy 127.0.0.1:{self.proxy_port} api http://127.0.0.1:{self.ui_port}", flush=True)
+        try:
+            asyncio.run(main())
+        except KeyboardInterrupt:
+            pass
