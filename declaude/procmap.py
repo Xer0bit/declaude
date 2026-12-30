@@ -1,5 +1,5 @@
 """Map a local TCP port to the process that owns the socket (no root needed for own uid)."""
-import os, time
+import os, sys, time
 
 _cache = {}
 
@@ -66,3 +66,7 @@ def describe(pid):
         return f"{exe}{'/' + kind if kind else ''}" if kind else f"{exe} {args}"[:60]
     except OSError:
         return f"pid {pid}"
+
+
+if sys.platform == "darwin":
+    from .procmap_mac import owner, describe  # noqa: F811
