@@ -1,4 +1,4 @@
-import json, os, signal, subprocess, time
+import json, os, signal, subprocess, sys, time
 from pathlib import Path
 import pytest
 from declaude import manage as M
@@ -182,6 +182,7 @@ def test_project_settings_only_for_known_projects(env):
         M.settings_apply({"op": "add_rule", "list": "deny", "rule": "Bash(curl:*)"}, cwd="/etc")
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="Linux-only: /proc process state")
 def test_proc_actions_only_inside_the_tree_and_really_work(env):
     p = subprocess.Popen(["sleep", "60"])
     try:
