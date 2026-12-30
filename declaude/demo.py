@@ -1,11 +1,33 @@
 """Demo data: a believable, entirely fictional Claude setup, so the app can be shown (screenshots, trying it out)
 without exposing a real machine. `declaude serve --demo` serves this instead of reading /proc."""
-import math, random, time
+import math, random, sys, time
 from . import inspector as I
+if sys.platform == "darwin":
+    from . import inspector_mac as I
 
-HOME = "/home/dev"
-EXE_MAIN = "/usr/lib/claude-desktop/claude-desktop"
-CODE = "/home/dev/.config/Claude/claude-code/2.1/claude"
+MAC = sys.platform == "darwin"
+HOME = "/Users/dev" if MAC else "/home/dev"
+EXE_MAIN = "/Applications/Claude.app/Contents/MacOS/Claude" if MAC else "/usr/lib/claude-desktop/claude-desktop"
+CODE = f"{HOME}/.local/bin/claude" if MAC else f"{HOME}/.config/Claude/claude-code/2.1/claude"
+_MAC_SUBS = [("/home/dev", HOME),
+             ("~/.config/Claude", "~/Library/Application Support/Claude"),
+             ("/usr/lib/claude-desktop/resources/chrome-native-host", "/Applications/Claude.app/Contents/Resources/chrome-native-host"),
+             ("/usr/share/applications/com.anthropic.Claude.desktop", "~/Library/LaunchAgents/dev.anthropic.claude.plist"),
+             ("/run/user/1000/claude-cowork-vm.sock", "/tmp/claude-cowork-vm.sock")]
+
+
+def _m(obj):
+    if not MAC:
+        return obj
+    if isinstance(obj, str):
+        for a, b in _MAC_SUBS:
+            obj = obj.replace(a, b)
+        return obj
+    if isinstance(obj, list):
+        return [_m(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _m(v) for k, v in obj.items()}
+    return obj
 
 
 def _proc(pid, ppid, exe, cmd, parent_role, cpu, pss, thr, cpu_t, age, cwd=None, seccomp="0"):
@@ -31,7 +53,7 @@ def snapshot():
         for _ in range(extra - 2):
             P.append(_proc(n, sess, "/usr/bin/rg", "rg --hidden -n TODO", "claude code", 0.0, 0.2, 1, 0.1, 40, full)); n += 1
     tc = round(sum(p["cpu"] or 0 for p in P), 1); tp = round(sum(p["pss_mb"] for p in P), 1)
-    return {"ts": time.time(), "procs": P, "total_cpu": tc, "total_pss_mb": tp, "count": len(P)}
+    return _m({"ts": time.time(), "procs": P, "total_cpu": tc, "total_pss_mb": tp, "count": len(P)})
 
 
 def history(snap):
@@ -71,11 +93,12 @@ def access(snap):
                 [{"pid": 4100, "port": None, "scope": "unix", "path": "/run/user/1000/claude-cowork-vm.sock"}]
     a = {"perm": perm, "mcp": mcp, "desktop": desktop, "listening": listening, "sensitive_open": [],
          "env_exposure": {4100: [], sess[0]["pid"]: ["CLAUDE_CODE_OAUTH_TOKEN", "SSH_AUTH_SOCK"], sess[1]["pid"]: ["CLAUDE_CODE_OAUTH_TOKEN", "SSH_AUTH_SOCK", "DATABASE_URL"]},
-         "persistence": [{"kind": "URL handler", "path": "/usr/share/applications/com.anthropic.Claude.desktop"}],
+         "persistence": ([{"kind": "launchd agent", "path": f"{HOME}/Library/LaunchAgents/dev.anthropic.claude.plist"}] if MAC else
+                         [{"kind": "URL handler", "path": "/usr/share/applications/com.anthropic.Claude.desktop"}]),
          "disk": [{"label": "Claude Desktop data", "path": "~/.config/Claude", "mb": 3900, "top": [{"mb": 1700, "path": "~/.config/Claude/Partitions"}, {"mb": 1400, "path": "~/.config/Claude/Cache"}]},
                   {"label": "Claude Code data (~/.claude)", "path": "~/.claude", "mb": 5200, "top": [{"mb": 4300, "path": "~/.claude/projects"}, {"mb": 610, "path": "~/.claude/plugins"}]}]}
     a["findings"] = I.findings(snap, a)
-    return a
+    return _m(a)
 
 
 def events():
@@ -96,6 +119,9 @@ def events():
 
 
 def firewall():
+    if MAC:
+        return {"active": False, "available": False, "reason": "not available on macOS", "drops_packets": 0, "drops_bytes": 0,
+                "covered_ids": [], "rules": "", "drops": []}
     rules = ('table inet declaude {\n\tchain out {\n\t\ttype filter hook output priority filter - 10; policy accept;\n'
              '\t\tsocket cgroupv2 level 5 "user.slice/user-1000.slice/user@1000.service/app.slice/app-com.anthropic.Claude-4100.scope" jump claude\n\t}\n\n'
              '\tchain claude {\n\t\toif "lo" accept\n\t\ttcp dport 22 accept\n\t\tth dport 53 meta l4proto { tcp, udp } accept\n'
@@ -107,9 +133,11 @@ def firewall():
 
 def inspect():
     snap = snapshot()
-    return {"snap": snap, "access": access(snap), "history": history(snap), "firewall": firewall(),
-            "guard": {"running": True, "pid": 4100, "in_scope": True, "proxied": True, "sandboxed": True, "fake_machine_id": True},
-            "now": time.time(), "disk_busy": False}
+    guard = ({"running": True, "pid": 4100, "in_scope": False, "proxied": True, "sandboxed": True, "fake_machine_id": False, "firewall_available": False}
+             if MAC else
+             {"running": True, "pid": 4100, "in_scope": True, "proxied": True, "sandboxed": True, "fake_machine_id": True})
+    return _m({"snap": snap, "access": access(snap), "history": history(snap), "firewall": firewall(),
+               "guard": guard, "now": time.time(), "disk_busy": False})
 
 
 def manage_state():
@@ -148,12 +176,14 @@ def manage_state():
     presets = {k: {"title": v[0], "desc": v[1], "rules": v[2], "applied": k == "secrets"} for k, v in __import__("declaude.manage", fromlist=["PRESETS"]).PRESETS.items()}
     settings = {"path": "~/.claude/settings.json", "defaultMode": "default", "allow": [], "deny": list(presets["secrets"]["rules"]), "ask": [], "bypass_disabled": False,
                 "hooks_disabled": False, "denied_mcp": ["browser-tools"], "presets": presets, "backups": ["~/.config/declaude/backups/x"]}
-    return {"running": True, "sessions": {"active": active, "recent": recent, "projects": projects, "totals": {"sessions": 279, "bytes": 4_430_000_000, "projects": 12}},
+    scope = None if MAC else {"scopes": 2, "frozen": False, "memory_current": 1_900_000_000, "memory_high": None, "pids": 61, "controllers": ["cpu", "memory", "pids"]}
+    out = _m({"running": True, "sessions": {"active": active, "recent": recent, "projects": projects, "totals": {"sessions": 279, "bytes": 4_430_000_000, "projects": 12}},
             "memory": memory, "caches": caches, "desktop": pf, "settings": settings,
             "project_rules": [{"cwd": "/home/dev/code/webapp", "file": "settings.local.json", "allow": ["Bash(npm run test:*)", "Bash(git diff:*)", "Read(./src/**)", "Edit(./src/**)"]}],
-            "scope": {"scopes": 2, "frozen": False, "memory_current": 1_900_000_000, "memory_high": None, "pids": 61, "controllers": ["cpu", "memory", "pids"]},
+            "scope": scope,
             "orphans": [{"pid": 4417, "cmd": "node /home/dev/.claude/mcp/files/server.mjs", "pss_mb": 38.0, "age_s": 21000}],
-            "pending": {"clear": [], "prefs": []}, "now": now, "gov": gov_state(), "usage": usage_state()}
+            "pending": {"clear": [], "prefs": []}, "now": now, "gov": gov_state(), "usage": usage_state()})
+    return out
 
 
 def manage_do(b):
@@ -191,7 +221,7 @@ def gov_state():
            ("gitinstr", "Do not teach Claude how to write commits and PRs", "Removes the built-in commit and PR instructions and the git status snapshot from Claude's context.", "setting", "includeGitInstructions", True),
            ("automemory", "Turn off auto memory", "Claude stops writing notes about you and your projects into memory files.", "setting", "autoMemoryEnabled", False),
            ("skillshell", "Block shell commands inside skills", "Skills and custom commands cannot run inline shell.", "setting", "disableSkillShellExecution", True)]]
-    return {"instructions": {"global_path": "/home/dev/.claude/CLAUDE.md", "global_text": gtext + "\n<!-- declaude:authorship:begin -->\n...\n", "blocks": blocks,
+    return _m({"instructions": {"global_path": "/home/dev/.claude/CLAUDE.md", "global_text": gtext + "\n<!-- declaude:authorship:begin -->\n...\n", "blocks": blocks,
                              "custom": "Reply in British English. Keep answers short.", "blocks_info": {k: {"title": v[0], "text": v[1]} for k, v in G.BLOCKS.items()},
                              "projects": [{"path": "/home/dev/code/webapp/CLAUDE.md", "project": "/home/dev/code/webapp", "exists": True},
                                           {"path": "/home/dev/code/billing-api/CLAUDE.md", "project": "/home/dev/code/billing-api", "exists": False}]},
@@ -200,7 +230,7 @@ def gov_state():
             "attribution": {"mode": "removed", "raw": {"commit": "", "pr": "", "sessionUrl": False}, "commit": "", "pr": "", "include_git_instructions": False, "legacy_include_coauthored": None,
                             "project_overrides": [{"cwd": "/home/dev/code/infra", "file": "settings.json", "attribution": {"commit": "Co-Authored-By: Claude <noreply@anthropic.com>"}, "includeCoAuthoredBy": None}]},
             "audit": audit, "rewrite_cmd": G.rewrite_command(None), "skills": {"skills": skills, "parked": ["old-a", "old-b", "old-c"], "shell_exec_disabled": True},
-            "plugins": plugins, "switches": {"switches": sw, "cleanup_days": 30, "path": "~/.claude/settings.json"}}
+            "plugins": plugins, "switches": {"switches": sw, "cleanup_days": 30, "path": "~/.claude/settings.json"}})
 
 
 def usage_state():
@@ -211,7 +241,7 @@ def usage_state():
         fresh = int((3 + 14 * abs(math.sin(i / 3.1)) + rnd.random() * 5) * 1_000_000)
         daily.append({"day": time.strftime("%Y-%m-%d", time.localtime(t)), "fresh": fresh, "output": fresh // 9, "messages": fresh // 14000, "limit_hits": 1 if i in (21, 26) else 0})
     def w(m, f): return {"messages": m, "input": f // 50, "output": f // 9, "cache_write": f // 3, "cache_read": f * 28, "thinking": f // 40, "fresh": f}
-    return {"windows": {"5h": w(310, 4_200_000), "24h": w(1190, 15_800_000), "7d": w(5200, 71_000_000), "30d": w(21800, 232_000_000)},
+    return _m({"windows": {"5h": w(310, 4_200_000), "24h": w(1190, 15_800_000), "7d": w(5200, 71_000_000), "30d": w(21800, 232_000_000)},
             "models": [{"model": "claude-opus-5", "messages": 8300, "output": 9_100_000, "fresh": 102_000_000}, {"model": "claude-sonnet-5", "messages": 11200, "output": 9_900_000, "fresh": 96_000_000},
                        {"model": "claude-haiku-5", "messages": 2300, "output": 1_100_000, "fresh": 14_000_000}],
             "projects": [{"proj": "a", "cwd": "/home/dev/code/billing-api", "messages": 2600, "output": 3_100_000, "fresh": 38_000_000}, {"proj": "b", "cwd": "/home/dev/code/webapp", "messages": 1800, "output": 2_000_000, "fresh": 21_000_000},
@@ -220,4 +250,4 @@ def usage_state():
                                               {"type": "five_hour", "resets": now - 86400 * 5, "first": now - 86400 * 5 - 3600, "last": now - 86400 * 5 - 3500, "attempts": 1, "overage": "rejected", "status": "rejected"}],
             "limit_hits": {"five_hour": {"7d": 2, "30d": 2}}, "limit_active": None, "busiest_hour": 11, "progress": {"indexing": False, "done": 0, "total": 0, "last": now}, "now": now,
             "plan": {"tier": "Claude Max 5x", "raw_tier": "default_claude_max_5x", "extra_usage": True, "since": "2026-04-15"},
-            "scope_note": "Claude Code and the Code tab of Claude Desktop on this machine. Not claude.ai chat, other devices or other accounts."}
+            "scope_note": "Claude Code and the Code tab of Claude Desktop on this machine. Not claude.ai chat, other devices or other accounts."})

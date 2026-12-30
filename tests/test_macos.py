@@ -151,3 +151,18 @@ def test_cli_run_subprocess_daemon_down(tmp_path):
                        cwd=str(Path(__file__).resolve().parent.parent), capture_output=True, text=True,
                        env={**os.environ, "DECLAUDE_HOME": str(tmp_path / "conf")}, timeout=30)
     assert r.returncode != 0 and "daemon is not running" in r.stderr
+
+
+from declaude import demo
+
+
+def test_demo_mac_coherent():
+    d = demo.inspect()
+    assert d["firewall"]["available"] is False
+    assert d["guard"]["fake_machine_id"] is False and d["guard"]["proxied"] is True
+    ms = demo.manage_state()
+    assert ms["scope"] is None
+    blob = json.dumps(d) + json.dumps(ms)
+    assert "/home/dev" not in blob and "/run/user/" not in blob and "/usr/lib/claude-desktop" not in blob
+    assert "/Users/dev" in blob and "Library/Application Support/Claude" in blob
+    assert demo.events() and demo.snapshot()["count"] > 0
