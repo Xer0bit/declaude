@@ -82,6 +82,7 @@ treeview{background:transparent;}
 from .ui_common import *  # noqa: F401,F403,E402
 from .ui_common import esc, ago, icon_btn, text_btn  # noqa: E402
 from .manage_ui import ManageUI  # noqa: E402
+from .gov_ui import GovUI  # noqa: E402
 
 
 class Spark(Gtk.Widget):
@@ -123,16 +124,18 @@ class Chart(Gtk.Box):
 
 
 # ------------------------------------------------------------------ window
-PAGES = [("overview", "Overview", "security-high-symbolic"), ("findings", "Findings", "dialog-warning-symbolic"),
+PAGES = [("overview", "Overview", "security-high-symbolic"), ("usage", "Usage & limits", "document-properties-symbolic"),
          ("sessions", "Sessions", "media-playback-start-symbolic"), ("resources", "Resources", "utilities-system-monitor-symbolic"),
-         ("access", "Access", "folder-symbolic"), ("permissions", "Permissions", "security-medium-symbolic"),
+         ("findings", "Findings", "dialog-warning-symbolic"), ("access", "Access", "folder-symbolic"),
+         ("permissions", "Permissions", "security-medium-symbolic"), ("instructions", "Instructions", "document-edit-symbolic"),
+         ("extensions", "Extensions", "application-x-addon-symbolic"), ("ownership", "Ownership", "preferences-system-privacy-symbolic"),
          ("brain", "Brain & caches", "drive-harddisk-symbolic"), ("network", "Network", "network-wired-symbolic"),
          ("protection", "Protection", "emblem-system-symbolic")]
 CAT_TITLES = {"secrets": "Secrets and credentials", "browser": "Browser", "files": "Files and folders", "exec": "Running code",
               "network": "Network", "cost": "Resource cost", "isolation": "Isolation", "persistence": "Persistence"}
 
 
-class Win(ManageUI, Adw.ApplicationWindow):
+class Win(ManageUI, GovUI, Adw.ApplicationWindow):
     def __init__(self, app, start_page="overview"):
         super().__init__(application=app, title="DeClaude", default_width=1240, default_height=820)
         self.data, self.state = None, None
@@ -185,7 +188,7 @@ class Win(ManageUI, Adw.ApplicationWindow):
 
     def build_pages(self):
         self.pages = {}
-        heads = {"overview": "Overview", "findings": "Findings", "sessions": "Sessions", "resources": "Resources", "access": "Access", "permissions": "Permissions", "brain": "Brain & caches", "network": "Network", "protection": "Protection"}
+        heads = {"overview": "Overview", "findings": "Findings", "sessions": "Sessions", "resources": "Resources", "access": "Access", "permissions": "Permissions", "usage": "Usage & limits", "instructions": "Instructions", "extensions": "Extensions", "ownership": "Ownership", "brain": "Brain & caches", "network": "Network", "protection": "Protection"}
         for pid, _, _ in PAGES:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
             self.pages[pid] = box
@@ -683,6 +686,8 @@ class App(Adw.Application):
         p = Gtk.WidgetPaintable.new(win); snap = Gtk.Snapshot(); p.snapshot(snap, w, h)
         node = snap.to_node()
         rend = win.get_native().get_renderer() if win.get_native() else None
+        if os.environ.get("DC_DEBUG_SHOT"):
+            print(f"[shoot try {tries}] size={w}x{h} node={'yes' if node else 'None'} renderer={'yes' if rend else 'None'} mapped={win.get_mapped()} visible={win.is_visible()}", file=sys.stderr, flush=True)
         if node is None or rend is None:            # no frame drawn yet: try again shortly
             if tries < 10:
                 GLib.timeout_add(700, self.shoot, win, tries + 1)

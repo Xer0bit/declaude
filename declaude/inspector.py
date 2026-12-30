@@ -263,7 +263,7 @@ def mcp_inventory(running_cmds):
     st = _json(HOME / ".claude" / "settings.json")
     rows = []
 
-    def add(scope, name, d):
+    def add(scope, name, d, cwd=None):
         if not isinstance(d, dict):
             return
         kind = d.get("type") or ("http" if d.get("url") else "stdio")
@@ -272,7 +272,7 @@ def mcp_inventory(running_cmds):
         hdr = list((d.get("headers") or {}).keys())
         key = os.path.basename(str(d.get("command", ""))) if kind == "stdio" else None
         running = any(target.split(" ", 1)[-1] in c for c in running_cmds) if kind == "stdio" and len(target) > 6 else None
-        rows.append({"scope": scope, "name": name, "kind": kind, "target": mask_cmd(target)[:160], "env_names": env,
+        rows.append({"scope": scope, "cwd": cwd, "name": name, "kind": kind, "target": mask_cmd(target)[:160], "env_names": env,
                      "secret_env": [e for e in env if SECRET_NAME.search(e)], "header_names": hdr,
                      "running": running, "denied": name in (st.get("deniedMcpServers") or [])
                      or any(isinstance(x, dict) and x.get("serverName") == name for x in (st.get("deniedMcpServers") or []))})
@@ -281,7 +281,7 @@ def mcp_inventory(running_cmds):
         add("all projects", n, d)
     for proj, v in (cj.get("projects") or {}).items():
         for n, d in (v.get("mcpServers") or {}).items():
-            add(proj.replace(str(HOME), "~"), n, d)
+            add(proj.replace(str(HOME), "~"), n, d, proj)
     return rows
 
 

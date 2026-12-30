@@ -20,24 +20,41 @@ Linux app, not a browser tab and not another Electron app.
 - What it can touch: folders agents work in, tool permissions, auto-run hooks, MCP servers and which secrets they are handed, browser pairing, native messaging hosts, open ports, SSH agent exposure.
 - Where it connects: every host, grouped by capability, attributed to the process that made the connection.
 
+**Understand your usage**
+- **Usage and limits.** Your plan, tokens over the last 5 hours, 24 hours, 7 days and 30 days, a 30-day chart, usage by model and by project, and every plan limit you hit with when it reset. It is read from what Claude Code records on disk. Your *current* percent used is not stored locally, so it is never invented.
+
 **Manage it** (things Claude gives you no screen for)
 - **Sessions.** Live agent sessions with pause, resume, end, and a copyable `claude --resume` command. History across every project, with transcripts you can trash singly or by age.
 - **Processes.** Pause, resume, lower the priority of, or end any process in Claude's tree. Freeze all of Claude instantly with nothing lost. Cap its memory and CPU as one unit. End leftover MCP servers whose session is gone.
 - **Permissions.** Claude Desktop's *internal* settings in one place (bypass-permissions opt-in, browser pairing, scheduled tasks, web search, remote-control folders, preview-browser origins) and Claude Code's rules (deny presets for secrets, shell network access and destructive commands; block bypass mode; disable hooks; deny individual MCP servers; revoke project pre-approvals). Every edit is backed up and undoable.
+- **Instructions.** Global and per-project `CLAUDE.md` (managed blocks that never touch what you wrote, plus a full editor), and output styles, the saved layer that changes Claude Code's system prompt.
+- **Extensions.** Switch skills off without deleting them (`skillOverrides`), enable or disable plugins, add and remove MCP servers through Claude's own `claude mcp` command.
 - **Brain and caches.** Memory files agents read at session start (view, trash), prompt and edit history, and the app's caches, logs and crash dumps, with sizes, what each is, and whether it is recoverable.
+
+**Own your work**
+- **Ownership.** Remove the `Co-Authored-By` trailer and PR credit Claude Code adds by default, and find where it already did: your last 500 commits in each project repository, counted. Install a `commit-msg` guard per repo that strips credit lines and still runs your own hook. A project's own settings file can override the global setting; DeClaude flags those. Privacy switches for telemetry, nonessential traffic, WebFetch, auto memory and transcript retention.
 
 **Block it**
 - One switch per network capability. A per-app firewall drops everything that does not go through the guard proxy.
 - Claude sees a fake machine ID and hostname, and empty folders where your secrets live.
 
 <p align="center">
+<img src="docs/screenshots/usage.png" width="430" alt="Usage and limits">
+<img src="docs/screenshots/ownership.png" width="430" alt="Ownership">
+<img src="docs/screenshots/instructions.png" width="430" alt="Instructions">
+<img src="docs/screenshots/extensions.png" width="430" alt="Extensions">
 <img src="docs/screenshots/sessions.png" width="430" alt="Sessions">
 <img src="docs/screenshots/permissions.png" width="430" alt="Permissions">
-<img src="docs/screenshots/brain.png" width="430" alt="Brain and caches">
-<img src="docs/screenshots/resources.png" width="430" alt="Resources">
-<img src="docs/screenshots/access.png" width="430" alt="Access">
-<img src="docs/screenshots/protection.png" width="430" alt="Protection">
 </p>
+
+### Who owns what Claude writes
+
+Read from Anthropic's own terms (information, not legal advice; check the terms that apply to your account):
+
+- Consumer terms, effective Oct 8, 2025: *"you retain any right, title, and interest that you have in the Inputs you submit. Subject to your compliance with our Terms, we assign to you all of our right, title, and interest—if any—in Outputs."*
+- Commercial terms: *"Anthropic agrees that Customer (a) retains all rights to its Inputs, and (b) owns its Outputs."* Anthropic may not train models on Customer Content from the Services.
+
+A `Co-Authored-By: Claude` trailer is Claude Code's default behaviour, controlled by the `attribution` setting. It is a credit line, not an ownership claim. It can still matter to you: client contracts, provenance policies, and how a repository's history reads.
 
 ### How management stays safe
 
@@ -61,7 +78,7 @@ Quit Claude Desktop, then start **Claude (guarded)** from the menu, or press *Re
 Claude is single-instance: a second launch while it is running hands off to the unguarded copy.
 Restarting ends its agent sessions (SIGTERM, never forced); their folders are saved to `~/.config/declaude/last-sessions.json`.
 
-Try it without touching anything real: `declaude --proxy-port 18899 serve --demo --ui-port 18898` and
+Regenerate the screenshots with `scripts/screenshots.sh` (virtual display, demo data). Try it without touching anything real: `declaude --proxy-port 18899 serve --demo --ui-port 18898` and
 `DECLAUDE_API=http://127.0.0.1:18898 declaude app` show a fictional setup.
 
 ## What it enforces
@@ -79,7 +96,9 @@ so Chromium cannot create its sandbox and aborts. `--no-sandbox` is never used.
 
 Ubuntu 26.04, GNOME/Wayland, Claude Desktop 45.8.2:
 
-- Management layer: 28 tests (real files, real signals to a real process, a real `gio trash` round trip). Freeze took a busy loop from 100% to 0% CPU and back; a 25% CPU ceiling held it at 26%; a memory ceiling applied. Cache clears never follow symlinks, and every path-traversal or out-of-tree attempt is refused.
+- Usage: indexed 6.4 GB of real transcripts in 39 s, then 0.04 s per refresh; repeated usage lines for one streamed message are counted once (a naive sum overcounts by more than 2x); limit retries are grouped into one episode.
+- Ownership: the commit guard was tested on real git repositories (strips the trailer and `Generated with` line, runs the repo's own hook afterwards, removes cleanly); MCP add and remove run through the real `claude mcp` CLI under a throwaway HOME.
+- Management layer: 52 tests in all (real files, real signals to a real process, a real `gio trash` round trip). Freeze took a busy loop from 100% to 0% CPU and back; a 25% CPU ceiling held it at 26%; a memory ceiling applied. Cache clears never follow symlinks, and every path-traversal or out-of-tree attempt is refused.
 - UI wiring: a self-test opens every page and clicks every button, switch, dropdown and entry (confirm dialogs auto-accepted, against the demo daemon only) with no errors.
 - Restarted inside the guard and read back from the live process: proxied, fake machine ID, renderers `Seccomp: 2`, cgroup covered by the kernel rule.
 - A shell moved into Claude's real cgroup: direct HTTPS blocked, raw `:5432` blocked, proxied request fine, git over SSH fine; a shell outside the cgroup unaffected.
@@ -88,6 +107,10 @@ Ubuntu 26.04, GNOME/Wayland, Claude Desktop 45.8.2:
 - `python3 -m pytest -q tests`
 
 ## Limits
+
+- Usage is what Claude Code and the Code tab of Claude Desktop recorded on this machine. It does not include claude.ai chat, other devices or other accounts, and it cannot show your current percent used.
+- Removing credit from existing history rewrites it, so DeClaude only shows you the command. It never runs it.
+- `git commit --no-verify` skips the commit guard, and a project's own settings file can override the global attribution setting.
 
 - Edits to Claude Desktop's own config are queued until a restart from DeClaude. That path is unit-tested but was not exercised against a live restart, to avoid ending real sessions again.
 - Claude Code rule edits apply immediately; new sessions are guaranteed to pick them up. Enforcement is Claude Code's own.

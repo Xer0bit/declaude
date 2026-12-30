@@ -46,7 +46,9 @@ class ManageUI:
 
     def update_manage(self, mg):
         self.mg = mg
-        for fn in (self.update_sessions, self.update_permissions, self.update_brain, self.update_scope_controls):
+        fns = [self.update_sessions, self.update_permissions, self.update_brain, self.update_scope_controls]
+        fns += [getattr(self, n) for n in ("update_usage", "update_instructions", "update_extensions", "update_ownership") if hasattr(self, n)]
+        for fn in fns:
             try:
                 fn(mg)
             except Exception:

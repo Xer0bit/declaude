@@ -153,7 +153,7 @@ def manage_state():
             "project_rules": [{"cwd": "/home/dev/code/webapp", "file": "settings.local.json", "allow": ["Bash(npm run test:*)", "Bash(git diff:*)", "Read(./src/**)", "Edit(./src/**)"]}],
             "scope": {"scopes": 2, "frozen": False, "memory_current": 1_900_000_000, "memory_high": None, "pids": 61, "controllers": ["cpu", "memory", "pids"]},
             "orphans": [{"pid": 4417, "cmd": "node /home/dev/.claude/mcp/files/server.mjs", "pss_mb": 38.0, "age_s": 21000}],
-            "pending": {"clear": [], "prefs": []}, "now": now}
+            "pending": {"clear": [], "prefs": []}, "now": now, "gov": gov_state(), "usage": usage_state()}
 
 
 def manage_do(b):
@@ -161,6 +161,63 @@ def manage_do(b):
     a = b.get("a")
     if a == "memory_read":
         return {"text": "# Demo memory file\n\nThis is fictional content shown by demo mode.\n\n- Prefer small diffs\n- Run the tests before claiming a fix\n"}
+    if a == "gov" and b.get("op") == "instructions_read":
+        return {"text": "# Billing API\n\nRun pnpm test before committing.\nNever touch the production config.\n"}
     if a == "trash_old":
         return {"files": 12, "bytes": 520_000_000, "dry_run": bool(b.get("dry_run", True))}
     return {"ok": True, "demo": True, "note": "Demo mode: nothing was changed"}
+
+
+def gov_state():
+    from . import govern as G
+    now = time.time()
+    gtext = "# My rules\nPrefer small diffs. Run the tests before claiming a fix.\n"
+    blocks = {"authorship": True, "codebase": False, "custom": True}
+    audit = [{"repo": "/home/dev/code/billing-api", "commits": 500, "coauthor": 28, "generated": 0, "authored": 0, "samples": ["a1b2c3d4e", "9f8e7d6c5"], "identity_is_claude": False, "hook": False, "hook_chained": False},
+             {"repo": "/home/dev/code/webapp", "commits": 412, "coauthor": 7, "generated": 3, "authored": 2, "samples": ["77aa88bb9"], "identity_is_claude": False, "hook": True, "hook_chained": False},
+             {"repo": "/home/dev/code/infra", "commits": 96, "coauthor": 0, "generated": 0, "authored": 0, "samples": [], "identity_is_claude": False, "hook": True, "hook_chained": True}]
+    skills = [{"name": n, "dir": n, "description": d, "state": st, "kb": kb} for n, d, st, kb in
+              [("deploy", "Deploy the current branch to staging and run smoke tests.", "on", 6), ("review", "Review a diff for bugs, style and missing tests.", "on", 4),
+               ("migrate-db", "Plan and write a database migration with a rollback.", "name-only", 9), ("release-notes", "Draft release notes from merged pull requests.", "off", 3)]]
+    plugins = [{"id": "typescript-lsp@official", "version": "1.0.0", "scope": "user", "enabled": True, "present": True, "skills": 0, "commands": 0, "agents": 0, "hooks": 0, "mcp": 1},
+               {"id": "superpowers@official", "version": "7.0.2", "scope": "user", "enabled": True, "present": True, "skills": 14, "commands": 3, "agents": 2, "hooks": 1, "mcp": 0},
+               {"id": "design-kit@community", "version": "0.9.1", "scope": "user", "enabled": False, "present": True, "skills": 5, "commands": 0, "agents": 1, "hooks": 0, "mcp": 0}]
+    sw = [{"id": i, "title": t, "desc": d, "on": on, "kind": k, "key": key} for i, t, d, k, key, on in
+          [("nonessential", "Block all nonessential traffic", "Turns off telemetry, error reporting, update checks and the feedback command in one switch.", "env", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", True),
+           ("telemetry", "Opt out of telemetry", "Claude Code sends no usage telemetry.", "env", "DISABLE_TELEMETRY", True),
+           ("feedback", "Disable /feedback, /bug and /share", "These report your session to the vendor.", "env", "DISABLE_FEEDBACK_COMMAND", False),
+           ("webfetch", "Disable the WebFetch tool", "Agents cannot fetch URLs, which closes a path for sending data out. Web search stays available.", "env", "CLAUDE_CODE_DISABLE_WEB_FETCH", False),
+           ("autoupdate", "Stop automatic updates", "You stay on this version until you update by hand. Security fixes will not arrive on their own.", "env", "DISABLE_AUTOUPDATER", False),
+           ("gitinstr", "Do not teach Claude how to write commits and PRs", "Removes the built-in commit and PR instructions and the git status snapshot from Claude's context.", "setting", "includeGitInstructions", True),
+           ("automemory", "Turn off auto memory", "Claude stops writing notes about you and your projects into memory files.", "setting", "autoMemoryEnabled", False),
+           ("skillshell", "Block shell commands inside skills", "Skills and custom commands cannot run inline shell.", "setting", "disableSkillShellExecution", True)]]
+    return {"instructions": {"global_path": "/home/dev/.claude/CLAUDE.md", "global_text": gtext + "\n<!-- declaude:authorship:begin -->\n...\n", "blocks": blocks,
+                             "custom": "Reply in British English. Keep answers short.", "blocks_info": {k: {"title": v[0], "text": v[1]} for k, v in G.BLOCKS.items()},
+                             "projects": [{"path": "/home/dev/code/webapp/CLAUDE.md", "project": "/home/dev/code/webapp", "exists": True},
+                                          {"path": "/home/dev/code/billing-api/CLAUDE.md", "project": "/home/dev/code/billing-api", "exists": False}]},
+            "styles": {"list": [{"name": "Owner's voice", "file": "owners-voice.md", "description": "Treat the user as the author and never credit an AI", "keep_coding": True, "body": "Never credit an AI."}],
+                       "active": "Owner's voice", "builtin": list(G.BUILTIN_STYLES)},
+            "attribution": {"mode": "removed", "raw": {"commit": "", "pr": "", "sessionUrl": False}, "commit": "", "pr": "", "include_git_instructions": False, "legacy_include_coauthored": None,
+                            "project_overrides": [{"cwd": "/home/dev/code/infra", "file": "settings.json", "attribution": {"commit": "Co-Authored-By: Claude <noreply@anthropic.com>"}, "includeCoAuthoredBy": None}]},
+            "audit": audit, "rewrite_cmd": G.rewrite_command(None), "skills": {"skills": skills, "parked": ["old-a", "old-b", "old-c"], "shell_exec_disabled": True},
+            "plugins": plugins, "switches": {"switches": sw, "cleanup_days": 30, "path": "~/.claude/settings.json"}}
+
+
+def usage_state():
+    now = time.time(); rnd = random.Random(11)
+    daily = []
+    for i in range(30):
+        t = now - (29 - i) * 86400
+        fresh = int((3 + 14 * abs(math.sin(i / 3.1)) + rnd.random() * 5) * 1_000_000)
+        daily.append({"day": time.strftime("%Y-%m-%d", time.localtime(t)), "fresh": fresh, "output": fresh // 9, "messages": fresh // 14000, "limit_hits": 1 if i in (21, 26) else 0})
+    def w(m, f): return {"messages": m, "input": f // 50, "output": f // 9, "cache_write": f // 3, "cache_read": f * 28, "thinking": f // 40, "fresh": f}
+    return {"windows": {"5h": w(310, 4_200_000), "24h": w(1190, 15_800_000), "7d": w(5200, 71_000_000), "30d": w(21800, 232_000_000)},
+            "models": [{"model": "claude-opus-5", "messages": 8300, "output": 9_100_000, "fresh": 102_000_000}, {"model": "claude-sonnet-5", "messages": 11200, "output": 9_900_000, "fresh": 96_000_000},
+                       {"model": "claude-haiku-5", "messages": 2300, "output": 1_100_000, "fresh": 14_000_000}],
+            "projects": [{"proj": "a", "cwd": "/home/dev/code/billing-api", "messages": 2600, "output": 3_100_000, "fresh": 38_000_000}, {"proj": "b", "cwd": "/home/dev/code/webapp", "messages": 1800, "output": 2_000_000, "fresh": 21_000_000},
+                         {"proj": "c", "cwd": "/home/dev/code/infra", "messages": 700, "output": 800_000, "fresh": 9_000_000}],
+            "daily": daily, "limit_events": [{"type": "five_hour", "resets": now - 3600 * 30, "first": now - 3600 * 33, "last": now - 3600 * 32, "attempts": 4, "overage": "rejected", "status": "rejected"},
+                                              {"type": "five_hour", "resets": now - 86400 * 5, "first": now - 86400 * 5 - 3600, "last": now - 86400 * 5 - 3500, "attempts": 1, "overage": "rejected", "status": "rejected"}],
+            "limit_hits": {"five_hour": {"7d": 2, "30d": 2}}, "limit_active": None, "busiest_hour": 11, "progress": {"indexing": False, "done": 0, "total": 0, "last": now}, "now": now,
+            "plan": {"tier": "Claude Max 5x", "raw_tier": "default_claude_max_5x", "extra_usage": True, "since": "2026-04-15"},
+            "scope_note": "Claude Code and the Code tab of Claude Desktop on this machine. Not claude.ai chat, other devices or other accounts."}

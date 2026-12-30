@@ -225,3 +225,16 @@ def test_real_gio_trash_is_recoverable(tmp_path):
     trashed.unlink()
     info = Path.home() / ".local/share/Trash/info" / (scratch.name + ".trashinfo")
     info.unlink(missing_ok=True)
+
+
+def test_backups_are_per_file_not_per_filename(env):
+    """Two projects both have a settings.local.json. Undo in one must never restore the other's backup."""
+    a, b = env.tmp / "pa", env.tmp / "pb"
+    for p in (a, b): (p / ".claude").mkdir(parents=True)
+    cj = env.tmp / "claude.json"; cj.write_text(json.dumps({"projects": {str(a): {}, str(b): {}}}))
+    (a / ".claude" / "settings.local.json").write_text(json.dumps({"marker": "A0"})); (b / ".claude" / "settings.local.json").write_text(json.dumps({"marker": "B0"}))
+    M.settings_apply({"op": "add_rule", "list": "deny", "rule": "Bash(a:*)"}, cwd=str(a))
+    M.settings_apply({"op": "add_rule", "list": "deny", "rule": "Bash(b:*)"}, cwd=str(b))        # B's backup is the NEWEST overall
+    M.settings_undo(cwd=str(a))
+    assert json.loads((a / ".claude" / "settings.local.json").read_text()) == {"marker": "A0"}   # A got A's own backup
+    assert "Bash(b:*)" in json.loads((b / ".claude" / "settings.local.json").read_text())["permissions"]["deny"]   # B untouched

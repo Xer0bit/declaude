@@ -69,14 +69,20 @@ def dir_size(path, budget=20.0):
 
 
 # ============================================================ backups + atomic writes
+def _tag(path):
+    import hashlib
+    return hashlib.sha1(os.path.realpath(path).encode()).hexdigest()[:8]
+
+
 def backup(path):
+    """Timestamped copy. The name carries a hash of the FULL path, so two projects' settings.local.json (or CLAUDE.md)
+    never share a backup history, and a nanosecond suffix keeps the order chronological."""
     path = Path(path)
     if not path.exists():
         return None
     BACKUPS.mkdir(parents=True, exist_ok=True)
-    # nanosecond suffix: names sort in true chronological order even for several edits within one second
     ns = time.time_ns()
-    dest = BACKUPS / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(ns / 1e9))}-{ns % 10**9:09d}-{path.name}"
+    dest = BACKUPS / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(ns / 1e9))}-{ns % 10**9:09d}-{_tag(path)}-{path.name}"
     shutil.copy2(path, dest)
     return str(dest)
 
@@ -90,13 +96,40 @@ def atomic_write_json(path, data):
     os.replace(tmp, path)
 
 
-def list_backups(name):
-    return sorted((str(p) for p in BACKUPS.glob(f"*-{name}")), reverse=True) if BACKUPS.exists() else []
+def atomic_write_text(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".declaude-tmp")
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    tmp.write_text(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def edit_settings(fn, cwd=None, name="settings.local.json"):
+    """Load Claude Code settings (global, or a known project's), let fn(dict) change them, back up, write atomically."""
+    path = _project_settings_path(cwd, name) if cwd else global_settings_path()
+    s = _load_settings(path)
+    fn(s)
+    b = backup(path) if Path(path).exists() else None
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(path, s)
+    return {"ok": True, "backup": b, "path": str(path)}
+
+
+def known_projects():
+    return sorted((_json(claude_json()).get("projects") or {}).keys())
+
+
+def list_backups(path):
+    """Backups of exactly this file, newest first."""
+    path = Path(path)
+    return sorted((str(p) for p in BACKUPS.glob(f"*-{_tag(path)}-{path.name}")), reverse=True) if BACKUPS.exists() else []
 
 
 def restore_latest(path):
     path = Path(path)
-    b = list_backups(path.name)
+    b = list_backups(path)
     if not b:
         raise ValueError("no backup to restore")
     backup(path)                       # undo of the undo
@@ -511,7 +544,7 @@ def settings_view():
             "hooks_disabled": bool(s.get("disableAllHooks")),
             "denied_mcp": [x.get("serverName") if isinstance(x, dict) else x for x in denied],
             "presets": {k: {"title": v[0], "desc": v[1], "rules": v[2], "applied": all(r in perm.get("deny", []) for r in v[2])} for k, v in PRESETS.items()},
-            "backups": list_backups("settings.json")[:5]}
+            "backups": list_backups(p)[:5]}
 
 
 def _load_settings(path):

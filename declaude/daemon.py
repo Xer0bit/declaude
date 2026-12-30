@@ -5,7 +5,7 @@ from .policy import Policy, CONF_DIR
 from .events import Bus
 from .proxy import Proxy
 from .server import serve
-from . import inspector as I, firewall as fw, sandbox, manage as MG
+from . import inspector as I, firewall as fw, sandbox, manage as MG, govern as GV, usage as US
 
 PROXY_PORT = 8899
 UI_PORT = 8898
@@ -27,6 +27,7 @@ class Daemon:
         self.drops_base = [0, 0]       # counters survive atomic reloads
         self.fw_lock = threading.Lock()
         self._mcache = {}
+        self.usage = US.Index()
 
     # --- background sampling
     def _loop(self):
@@ -160,7 +161,13 @@ class Daemon:
                 "caches": self._cached(f"caches{running}", 45, lambda: MG.cache_inventory(running)),
                 "desktop": MG.desktop_prefs(), "settings": MG.settings_view(), "project_rules": MG.project_rules(cwds),
                 "scope": MG.scope_state() if running else None, "orphans": MG.orphans(snap),
-                "pending": MG.pending(), "now": time.time()}
+                "pending": MG.pending(), "now": time.time(),
+                "gov": self._gov(), "usage": self.usage.summary()}
+
+    def _gov(self):
+        g = GV.state(include_audit=False)
+        g["audit"] = self._cached("audit", 120, GV.audit_repos)
+        return g
 
     def manage_do(self, b):
         a = b.get("a")
@@ -192,9 +199,39 @@ class Daemon:
             return MG.settings_apply(b["op"], b.get("cwd"))
         if a == "settings_undo":
             return MG.settings_undo(b.get("cwd"))
+        if a == "gov":
+            return self._gov_do(b)
         if a == "pending_cancel":
             MG.clear_pending(); return {"ok": True}
         raise ValueError("unknown management action")
+
+    def _gov_do(self, b):
+        op = b.get("op")
+        self._mcache.pop("audit", None)
+        if op == "instructions_read": return {"text": GV.read_instructions(b["path"])}
+        if op == "instructions_undo": return GV.undo_instructions(b["path"])
+        if op == "instructions_write": return GV.write_instructions(b["path"], b["text"])
+        if op == "block": return GV.set_block(b["path"], b["name"], bool(b["enabled"]), b.get("text"))
+        if op == "style_write": return GV.write_style(b["name"], b.get("description", ""), b["body"], bool(b.get("keep_coding", True)))
+        if op == "style_delete": return GV.delete_style(b["file"])
+        if op == "style_active": return GV.set_active_style(b.get("name"))
+        if op == "attribution": return GV.set_attribution(b["mode"], b.get("commit", ""), b.get("pr", ""))
+        if op == "hook_install": return GV.install_hook(b["repo"])
+        if op == "hook_remove": return GV.remove_hook(b["repo"])
+        if op == "hook_all":
+            done = 0
+            for r in GV.repos():
+                (GV.install_hook if b.get("enable", True) else GV.remove_hook)(r); done += 1
+            return {"ok": True, "repos": done}
+        if op == "skill_set": return GV.set_skill(b["name"], b["state"])
+        if op == "plugin_set": return GV.set_plugin(b["id"], bool(b["enabled"]))
+        if op == "mcp_add": return GV.mcp_add(b["spec"])
+        if op == "mcp_remove": return GV.mcp_remove(b["name"], b.get("scope", "user"), b.get("cwd"))
+        if op == "switch": return GV.set_switch(b["id"], bool(b["on"]))
+        if op == "cleanup": return GV.set_cleanup_days(b.get("days"))
+        if op == "usage_refresh":
+            threading.Thread(target=self.usage.update, daemon=True).start(); return {"ok": True}
+        raise ValueError("unknown governance operation")
 
     def restart_claude(self, confirm, env=None):
         """Quit Claude Desktop (ends its agent sessions, which can be resumed) and start it inside the guard."""
@@ -236,6 +273,7 @@ class Daemon:
             while True: _t.sleep(3600)
         threading.Thread(target=self._loop, daemon=True).start()
         threading.Thread(target=self._fw_watch, daemon=True).start()
+        US.start_background(self.usage)
         ext = {"inspect": self.inspect, "firewall": self.firewall_action, "restart": self.restart_claude, "fwport": self.set_fw_port,
                "manage": self.manage_state, "manage_do": self.manage_do}
         stats = lambda: {"conns": len(self.bus.history())}
