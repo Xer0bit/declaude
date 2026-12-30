@@ -362,8 +362,8 @@ struct ProtectionView: View {
                 }
                 Divider()
                 GuardRow(label: "~/.ssh is hidden", ok: hide.bool(".ssh"), note: hide.bool(".ssh") ? "" : "off by default: hiding it breaks git over SSH")
-                KV("Fake machine ID", "not available on macOS (Claude reads IOPlatformUUID natively)")
-                KV("Fake hostname", "not available on macOS")
+                KV("Fake machine ID", "opt-in: declaude run --fake-id (re-signed copy + IOKit hook; one keychain prompt per Claude version)")
+                KV("Fake hostname", "opt-in with the same flag (gethostname hook)")
             }
             Card("Kernel firewall") {
                 if fw.bool("available") {

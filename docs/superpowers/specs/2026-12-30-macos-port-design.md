@@ -145,6 +145,14 @@ cpu, pss_mb, threads, cpu_time_s, age_s, cwd, seccomp, nonewprivs, origin`, tota
 - Policy defaults stay whoever they are on Linux (`.gnupg .aws .config/gcloud .azure .kube .docker .netrc` on,
   `.ssh` off) on both platforms. `machine_id` / `hostname` toggles stay in policy for Linux; macOS reports
   them unavailable.
+- Fake identity on macOS (added after the first live spike): `declaude run --fake-id` copies and ad-hoc re-signs
+  Claude.app into `CONF_DIR/Claude-fake.app`, compiles hook dylibs from `native/` with clang (`fakeid.c` interposes
+  `IORegistryEntryCreateCFProperty` for `IOPlatformUUID`, `gethost.c` interposes `gethostname`) and injects them with
+  `DYLD_INSERT_LIBRARIES`; `DECLAUDE_FAKE_MACHINE_ID` comes from `CONF_DIR/fake-machine-id` and `DECLAUDE_FAKE_HOSTNAME`
+  from `--fake-hostname`, gated by the policy `sandbox.machine_id` / `sandbox.hostname` toggles. Costs: one keychain
+  "Always Allow" per Claude version, ~730 MB copy, invalidated by app updates, `sysctlbyname` hostname not hooked, local
+  device id/registry row/attestation unchanged. `last-launch.json` records `fake_machine_id` / `fake_hostname` flags so
+  `guard_state` reports `fake_machine_id` when the live pid/start matches.
 - Demo data: `demo.py` presents a macOS-coherent snapshot when `sys.platform == "darwin"` (no firewall, no fake
   machine-id, Library paths); Linux demo unchanged.
 - `sensitive_open` on macOS reuses the Linux list with browser profile dirs mapped under

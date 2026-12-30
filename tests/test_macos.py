@@ -129,6 +129,10 @@ def test_guard_state_proxied_sandboxed(monkeypatch):
     assert g["fake_machine_id"] is False and g["in_scope"] is False
     monkeypatch.setattr(macos, "last_launch", lambda: {"pid": 500, "start": 999, "sandboxed": True})
     assert d.guard_state(snap)["sandboxed"] is False
+    monkeypatch.setattr(macos, "last_launch", lambda: {"pid": 500, "start": 1000, "sandboxed": False, "fake_machine_id": True})
+    assert d.guard_state(snap)["fake_machine_id"] is True
+    monkeypatch.setattr(macos, "last_launch", lambda: {"pid": 500, "start": 999, "sandboxed": False, "fake_machine_id": True})
+    assert d.guard_state(snap)["fake_machine_id"] is False
     monkeypatch.setattr(macos, "last_launch", lambda: {})
     assert d.guard_state(snap)["sandboxed"] is False
     assert d.guard_state({"procs": []}) == {"running": False}
@@ -200,10 +204,13 @@ def test_clear_cache_app_logs_allowed(tmp_path, monkeypatch):
 
 def test_launch_record_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(macos, "CONF_DIR", tmp_path)
-    macos.record_launch(1234, 999, True)
-    assert macos.last_launch() == {"pid": 1234, "start": 999, "sandboxed": True}
+    macos.record_launch(1234, 999, True, fake_machine_id=True, fake_hostname=True)
+    rec = macos.last_launch()
+    assert rec["pid"] == 1234 and rec["start"] == 999 and rec["sandboxed"] is True
+    assert rec["fake_machine_id"] is True and rec["fake_hostname"] is True
     macos.record_launch(1234, 999, False)
-    assert macos.last_launch()["sandboxed"] is False
+    rec = macos.last_launch()
+    assert rec["sandboxed"] is False and rec["fake_machine_id"] is False and rec["fake_hostname"] is False
 
 
 def test_under_sandbox_uses_recorded_launch(monkeypatch):
@@ -234,8 +241,8 @@ def test_cli_run_mac_sandbox_is_opt_in(tmp_path, monkeypatch):
     seen = {}
     class FakeP:
         def wait(self): return 0
-    def fake_launch(port, hide, sandbox=False, extra_args=(), env_extra=None):
-        seen["sandbox"] = sandbox; seen["hide"] = hide
+    def fake_launch(port, hide, sandbox=False, extra_args=(), env_extra=None, fake=None):
+        seen["sandbox"] = sandbox; seen["hide"] = hide; seen["fake"] = fake
         return FakeP()
     monkeypatch.setattr(macos, "launch", fake_launch)
     ns = types.SimpleNamespace(proxy_port=8899, hide=None, no_sandbox=False, sandbox=False, args=[])
@@ -250,3 +257,103 @@ def test_cli_run_mac_sandbox_is_opt_in(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         cli.cmd_run(ns)
     assert seen["sandbox"] is False
+
+
+def test_fake_launch_uses_resigned_copy_and_hooks(tmp_path, monkeypatch):
+    fake_app = tmp_path / "Claude-fake.app"
+    (fake_app / "Contents/MacOS").mkdir(parents=True)
+    (fake_app / "Contents/MacOS/Claude").write_text("x")
+    monkeypatch.setattr(macos, "fake_app_path", lambda: fake_app)
+    monkeypatch.setattr(macos, "ensure_hooks", lambda hostname=False: [tmp_path / "fakeid.dylib"] + ([tmp_path / "gethost.dylib"] if hostname else []))
+    argv, env = macos.build_launch(8899, [], False, fake={"machine_id": "ab" * 16, "hostname": "guarded-host"})
+    assert argv[0] == str(fake_app / "Contents/MacOS/Claude")
+    assert env["DECLAUDE_FAKE_MACHINE_ID"] == "ab" * 16
+    assert env["DECLAUDE_FAKE_HOSTNAME"] == "guarded-host"
+    assert "fakeid.dylib" in env["DYLD_INSERT_LIBRARIES"] and "gethost.dylib" in env["DYLD_INSERT_LIBRARIES"]
+    argv2, env2 = macos.build_launch(8899, [], False, fake={"machine_id": "cd" * 16})
+    assert argv2[0] == str(fake_app / "Contents/MacOS/Claude")
+    assert "DECLAUDE_FAKE_HOSTNAME" not in env2 and "gethost.dylib" not in env2["DYLD_INSERT_LIBRARIES"]
+    argv3, env3 = macos.build_launch(8899, [], False)
+    assert argv3[0] == str(macos.claude_binary()) and "DYLD_INSERT_LIBRARIES" not in env3
+
+
+def test_fake_machine_id_persists(tmp_path, monkeypatch):
+    monkeypatch.setattr(macos, "CONF_DIR", tmp_path / "conf")
+    v1 = macos.fake_machine_id(); v2 = macos.fake_machine_id()
+    assert v1 == v2 and len(v1) == 32 and all(c in "0123456789abcdef" for c in v1)
+    assert ((tmp_path / "conf" / "fake-machine-id").stat().st_mode & 0o777) == 0o600
+
+
+def test_prepare_fake_app_builds_once_and_rebuilds_on_change(tmp_path, monkeypatch):
+    import plistlib, shutil, subprocess as sp
+    conf = tmp_path / "conf"; monkeypatch.setattr(macos, "CONF_DIR", conf)
+    src = tmp_path / "Claude.app"
+    (src / "Contents/MacOS").mkdir(parents=True)
+    exe = src / "Contents/MacOS/Claude"; exe.write_text("v1")
+    (src / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "1.0"}))
+    monkeypatch.setattr(macos, "claude_app", lambda: src)
+    calls = []
+    def fake_run(cmd, **kw):
+        calls.append(list(cmd))
+        if cmd[0] == "ditto":
+            shutil.copytree(cmd[1], cmd[2])
+        return sp.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(macos.subprocess, "run", fake_run)
+    dst = macos.prepare_fake_app()
+    assert dst.exists() and dst == conf / "Claude-fake.app"
+    assert calls[0][0] == "ditto" and calls[1][0] == "codesign"
+    assert "--deep" in calls[1] and "--sign" in calls[1] and calls[1][-1].endswith(".tmp.app")
+    calls.clear()
+    assert macos.prepare_fake_app() == dst and calls == []
+    os.utime(exe, (exe.stat().st_atime, exe.stat().st_mtime + 5))
+    macos.prepare_fake_app()
+    assert calls and calls[0][0] == "ditto"
+
+
+def test_ensure_hooks_compiles(tmp_path, monkeypatch):
+    import shutil as sh
+    if not sh.which("clang"):
+        pytest.skip("clang not available")
+    monkeypatch.setattr(macos, "CONF_DIR", tmp_path / "conf")
+    hooks = macos.ensure_hooks(hostname=True)
+    assert [h.name for h in hooks] == ["fakeid.dylib", "gethost.dylib"]
+    assert all(h.exists() for h in hooks)
+    m = hooks[0].stat().st_mtime_ns
+    assert macos.ensure_hooks(hostname=True) == hooks and hooks[0].stat().st_mtime_ns == m
+
+
+def test_cli_run_fake_id_flag(tmp_path, monkeypatch):
+    import types
+    monkeypatch.setenv("DECLAUDE_HOME", str(tmp_path / "conf"))
+    monkeypatch.setattr(cli, "ensure_daemon", lambda *a, **k: True)
+    monkeypatch.setattr(macos, "daemon_up", lambda port: True)
+    monkeypatch.setattr(M, "apply_pending", lambda: {"clear": [], "prefs": []})
+    monkeypatch.setattr(M, "pending", lambda: {"clear": [], "prefs": []})
+    monkeypatch.setattr(macos, "CONF_DIR", tmp_path / "conf")
+    monkeypatch.setattr(macos, "fake_machine_id", lambda: "ef" * 16)
+    pol = {"sandbox": {"hide": {".aws": True}, "machine_id": True, "hostname": True}}
+    class FakePolicy:
+        def snapshot(self): return pol
+    monkeypatch.setattr(cli, "Policy", FakePolicy)
+    seen = {}
+    class FakeP:
+        def wait(self): return 0
+    def fake_launch(port, hide, sandbox=False, extra_args=(), env_extra=None, fake=None):
+        seen.update(fake=fake, sandbox=sandbox); return FakeP()
+    monkeypatch.setattr(macos, "launch", fake_launch)
+    ns = types.SimpleNamespace(proxy_port=8899, hide=None, no_sandbox=False, sandbox=False, fake_id=True, fake_hostname="guarded-host", args=[])
+    with pytest.raises(SystemExit):
+        cli.cmd_run(ns)
+    assert seen["fake"] == {"machine_id": "ef" * 16, "hostname": "guarded-host"} and seen["sandbox"] is False
+    pol["sandbox"]["hostname"] = False
+    with pytest.raises(SystemExit):
+        cli.cmd_run(ns)
+    assert seen["fake"] == {"machine_id": "ef" * 16}
+    pol["sandbox"]["machine_id"] = False
+    with pytest.raises(SystemExit):
+        cli.cmd_run(ns)
+    assert seen["fake"] is None
+    ns.fake_id = False
+    with pytest.raises(SystemExit):
+        cli.cmd_run(ns)
+    assert seen["fake"] is None
