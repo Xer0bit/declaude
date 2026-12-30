@@ -412,7 +412,11 @@ def clear_cache(cid, running, dry_run=False, queue=True):
     for p in paths:
         if not p.exists():
             continue
-        if not (_inside(p, desktop_home()) or _inside(p, claude_home())):
+        roots = [desktop_home(), claude_home()]
+        if IS_MAC:
+            from . import macos
+            roots.append(macos.logs_dir())
+        if not any(_inside(p, r) for r in roots):
             raise RuntimeError("refusing: path escaped its root")
         size = dir_size(p) if p.is_dir() else p.stat().st_size
         if dry_run:

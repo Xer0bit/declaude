@@ -1,7 +1,8 @@
-import os, socket, sys
+import os, socket, subprocess, sys
 import pytest
 
-pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS-only")
+if sys.platform != "darwin":
+    pytest.skip("macOS-only", allow_module_level=True)
 
 from declaude import libproc
 
@@ -35,3 +36,10 @@ def test_fds_socket_ports():
         assert srv_ent and srv_ent[0]["laddr"] == "127.0.0.1"
     finally:
         cli.close(); srv.close()
+
+
+def test_import_without_darwin_does_not_load_dylib():
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = "import sys; sys.platform='linux'; import declaude.libproc as L; assert L._lib is None; print('ok')"
+    r = subprocess.run([sys.executable, "-c", code], cwd=repo, capture_output=True, text=True)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stderr

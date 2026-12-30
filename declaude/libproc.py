@@ -1,5 +1,5 @@
 """libproc bindings (ctypes, stdlib only) for macOS process inspection. No root, same-uid processes."""
-import ctypes, ctypes.util, os, socket, struct
+import ctypes, ctypes.util, os, socket, struct, sys
 from ctypes import c_int, c_int32, c_uint32, c_void_p, POINTER, byref
 
 MAXPATHLEN = 1024
@@ -24,21 +24,25 @@ _VNODEFD_SIZE, _VNODEFD_PATH = 1200, 176
 _SOCKFD_SIZE, _SOCK_FAMILY, _SOCK_FPORT, _SOCK_LPORT = 792, 184, 264, 268
 _RUSAGE_SIZE = 160
 
-_lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-_lib.proc_listallpids.argtypes = [c_void_p, c_int]
-_lib.proc_listallpids.restype = c_int
-_lib.proc_pidinfo.argtypes = [c_int, c_int, ctypes.c_uint64, c_void_p, c_int]
-_lib.proc_pidinfo.restype = c_int
-_lib.proc_pidfdinfo.argtypes = [c_int, c_int, c_int, c_void_p, c_int]
-_lib.proc_pidfdinfo.restype = c_int
-_lib.proc_pidpath.argtypes = [c_int, c_void_p, c_uint32]
-_lib.proc_pidpath.restype = c_int
-_lib.proc_pid_rusage.argtypes = [c_int, c_int, c_void_p]
-_lib.proc_pid_rusage.restype = c_int
+if sys.platform == "darwin":
+    _lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    _lib.proc_listallpids.argtypes = [c_void_p, c_int]
+    _lib.proc_listallpids.restype = c_int
+    _lib.proc_pidinfo.argtypes = [c_int, c_int, ctypes.c_uint64, c_void_p, c_int]
+    _lib.proc_pidinfo.restype = c_int
+    _lib.proc_pidfdinfo.argtypes = [c_int, c_int, c_int, c_void_p, c_int]
+    _lib.proc_pidfdinfo.restype = c_int
+    _lib.proc_pidpath.argtypes = [c_int, c_void_p, c_uint32]
+    _lib.proc_pidpath.restype = c_int
+    _lib.proc_pid_rusage.argtypes = [c_int, c_int, c_void_p]
+    _lib.proc_pid_rusage.restype = c_int
 
-_libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-_libc.sysctl.argtypes = [POINTER(c_int), ctypes.c_uint, c_void_p, POINTER(ctypes.c_size_t), c_void_p, ctypes.c_size_t]
-_libc.sysctl.restype = c_int
+    _libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    _libc.sysctl.argtypes = [POINTER(c_int), ctypes.c_uint, c_void_p, POINTER(ctypes.c_size_t), c_void_p, ctypes.c_size_t]
+    _libc.sysctl.restype = c_int
+else:
+    _lib = None
+    _libc = None
 
 
 def list_pids():

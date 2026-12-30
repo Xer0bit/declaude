@@ -1,7 +1,8 @@
 import sys
 import pytest
 
-pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS-only")
+if sys.platform != "darwin":
+    pytest.skip("macOS-only", allow_module_level=True)
 
 from declaude import inspector_mac as IM, libproc
 

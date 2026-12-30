@@ -416,7 +416,14 @@ def claude_bin():
     if os.environ.get("DECLAUDE_CLAUDE_BIN"):
         return os.environ["DECLAUDE_CLAUDE_BIN"]
     cands = sorted(Path(M.desktop_home() / "claude-code").glob("*/*/claude"))
-    return str(cands[-1]) if cands else shutil.which("claude")
+    if cands:
+        return str(cands[-1])
+    from .macos import IS_MAC
+    if IS_MAC:
+        for p in (M.HOME / ".local/bin/claude", Path("/opt/homebrew/bin/claude"), Path("/usr/local/bin/claude")):
+            if p.is_file() and os.access(p, os.X_OK):
+                return str(p)
+    return shutil.which("claude")
 
 
 def _run_cli(args, cwd=None, home=None):

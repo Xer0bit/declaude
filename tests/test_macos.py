@@ -2,7 +2,8 @@ import os, socket, sys
 from pathlib import Path
 import pytest
 
-pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS-only")
+if sys.platform != "darwin":
+    pytest.skip("macOS-only", allow_module_level=True)
 
 from declaude import macos
 
@@ -119,11 +120,16 @@ def test_guard_state_proxied_sandboxed(monkeypatch):
     d.proxy_port = 8899
     snap = {"procs": [{"pid": 500, "role": "desktop main"}]}
     monkeypatch.setattr(_lp, "args", lambda pid: ["Claude", "--proxy-server=http://127.0.0.1:8899"])
-    monkeypatch.setattr(_lp, "bsdinfo", lambda pid: {"ppid": 490})
-    monkeypatch.setattr(_lp, "exe", lambda pid: "/usr/bin/sandbox-exec" if pid == 490 else "/Applications/Claude.app/Contents/MacOS/Claude")
+    monkeypatch.setattr(_lp, "bsdinfo", lambda pid: {"ppid": 490, "start": 1000})
+    monkeypatch.setattr(_lp, "exe", lambda pid: "/Applications/Claude.app/Contents/MacOS/Claude")
+    monkeypatch.setattr(macos, "last_launch", lambda: {"pid": 500, "start": 1000, "sandboxed": True})
     g = d.guard_state(snap)
     assert g["running"] is True and g["proxied"] is True and g["sandboxed"] is True
     assert g["fake_machine_id"] is False and g["in_scope"] is False
+    monkeypatch.setattr(macos, "last_launch", lambda: {"pid": 500, "start": 999, "sandboxed": True})
+    assert d.guard_state(snap)["sandboxed"] is False
+    monkeypatch.setattr(macos, "last_launch", lambda: {})
+    assert d.guard_state(snap)["sandboxed"] is False
     assert d.guard_state({"procs": []}) == {"running": False}
 
 
@@ -171,10 +177,45 @@ def test_demo_mac_coherent():
 def test_install_sh_dispatches_linux_and_macos():
     script = Path(__file__).resolve().parent.parent / "install.sh"
     r = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
-    assert r.returncode == 2 or r.returncode == 0  # bash -n returns 0 when valid; guard below
     assert r.returncode == 0, r.stderr
     t = script.read_text()
     assert "uname -s" in t and "Linux)" in t and "Darwin)" in t
     assert "install_linux()" in t and "install_mac()" in t
     assert "launchctl bootstrap" in t and "systemctl --user enable --now declaude.service" in t
     assert "systemd/user" in t and "LaunchAgents" in t
+    assert "EnvironmentVariables" in t
+
+
+def test_clear_cache_app_logs_allowed(tmp_path, monkeypatch):
+    monkeypatch.setattr(M, "HOME", tmp_path); monkeypatch.setattr(macos, "HOME", tmp_path)
+    monkeypatch.delenv("DECLAUDE_DESKTOP_HOME", raising=False); monkeypatch.delenv("DECLAUDE_CLAUDE_HOME", raising=False)
+    logdir = tmp_path / "Library/Logs/Claude"; logdir.mkdir(parents=True)
+    (logdir / "main.log").write_text("x" * 100)
+    r = M.clear_cache("d_logs", running=False)
+    assert r["ok"] is True and not (logdir / "main.log").exists()
+
+
+def test_launch_record_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setattr(macos, "CONF_DIR", tmp_path)
+    macos.record_launch(1234, 999, True)
+    assert macos.last_launch() == {"pid": 1234, "start": 999, "sandboxed": True}
+    macos.record_launch(1234, 999, False)
+    assert macos.last_launch()["sandboxed"] is False
+
+
+def test_under_sandbox_uses_recorded_launch(monkeypatch):
+    from declaude import inspector_mac as IM
+    monkeypatch.setattr(macos, "last_launch", lambda: {"pid": 100, "start": 1000, "sandboxed": True})
+    monkeypatch.setattr(_lp, "bsdinfo", lambda pid: {100: {"ppid": 1, "start": 1000}, 101: {"ppid": 100, "start": 1001}}.get(pid))
+    assert IM._under_sandbox(101) is True and IM._under_sandbox(200) is False
+    monkeypatch.setattr(macos, "last_launch", lambda: {"pid": 100, "start": 1000, "sandboxed": False})
+    assert IM._under_sandbox(101) is False
+
+
+def test_claude_bin_finds_local_bin_under_launchd_path(tmp_path, monkeypatch):
+    from declaude import govern as G
+    monkeypatch.setattr(M, "HOME", tmp_path)
+    monkeypatch.delenv("DECLAUDE_CLAUDE_BIN", raising=False); monkeypatch.delenv("DECLAUDE_DESKTOP_HOME", raising=False)
+    c = tmp_path / ".local/bin/claude"; c.parent.mkdir(parents=True); c.write_text("#!/bin/sh\n"); c.chmod(0o755)
+    monkeypatch.setattr(G.shutil, "which", lambda n: None)
+    assert G.claude_bin() == str(c)

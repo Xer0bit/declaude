@@ -73,16 +73,19 @@ def _role(pid, cmd, exe, parent_role):
 
 
 def _under_sandbox(pid):
+    rec = macos.last_launch()
+    if not rec.get("sandboxed"):
+        return False
     a = pid
     for _ in range(40):
         bi = libproc.bsdinfo(a)
         if not bi:
             return False
-        a = bi["ppid"]
+        if a == rec.get("pid") and bi.get("start") == rec.get("start"):
+            return True
+        a = bi.get("ppid", 0)
         if not a:
             return False
-        if os.path.basename(libproc.exe(a)) == "sandbox-exec":
-            return True
     return False
 
 

@@ -112,8 +112,9 @@ class Daemon:
             from . import libproc
             cmd = " ".join(libproc.args(pid))
             proxied = f"--proxy-server=http://127.0.0.1:{self.proxy_port}" in cmd
-            ppid = (libproc.bsdinfo(pid) or {}).get("ppid", 0)
-            sandboxed = bool(ppid) and os.path.basename(libproc.exe(ppid)) == "sandbox-exec"
+            bi = libproc.bsdinfo(pid) or {}
+            rec = macos.last_launch()
+            sandboxed = bool(rec.get("sandboxed")) and rec.get("pid") == pid and rec.get("start") == bi.get("start")
             return {"running": True, "pid": pid, "in_scope": False, "proxied": proxied, "sandboxed": sandboxed,
                     "fake_machine_id": False, "firewall_available": False}
         cg = I._read(f"/proc/{pid}/cgroup")

@@ -1,5 +1,5 @@
 """macOS platform layer: paths, Trash, sandbox-exec profile, guarded launch, daemon probe."""
-import os, shutil, socket, subprocess, sys, time
+import json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
 from .policy import CONF_DIR
 
@@ -80,11 +80,36 @@ def build_launch(proxy_port, hide_dirs, sandbox, extra_args=()):
     return argv, env
 
 
+def record_launch(pid, start, sandboxed):
+    """Remember which pid/start we started and whether it was sandboxed (sandbox-exec execs in place,
+    so the running image is Claude itself and cannot be recognised by its exe path)."""
+    try:
+        CONF_DIR.mkdir(parents=True, exist_ok=True)
+        (CONF_DIR / "last-launch.json").write_text(json.dumps({"pid": pid, "start": start, "sandboxed": bool(sandboxed)}))
+    except OSError:
+        pass
+
+
+def last_launch():
+    try:
+        return json.loads((CONF_DIR / "last-launch.json").read_text())
+    except Exception:
+        return {}
+
+
 def launch(proxy_port, hide_dirs, sandbox, extra_args=(), env_extra=None):
     # env_extra is accepted for signature parity with Linux and ignored: the Mac launch needs no
     # display variables, and the API must not inject environment into Claude.
     argv, env = build_launch(proxy_port, hide_dirs, sandbox, extra_args)
-    return subprocess.Popen(argv, env=env, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(argv, env=env, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    start = None
+    try:
+        from . import libproc
+        start = (libproc.bsdinfo(p.pid) or {}).get("start")
+    except Exception:
+        pass
+    record_launch(p.pid, start, bool(sandbox))
+    return p
 
 
 def daemon_up(port):
