@@ -37,7 +37,15 @@ struct ContentView: View {
         if model.loading {
             ProgressView("Connecting to the daemon...")
         } else {
-            Text("\(model.page.rawValue) — coming up in the next build.").foregroundStyle(.secondary)
+            switch model.page {
+            case .overview: OverviewView()
+            case .network: NetworkView()
+            case .findings: FindingsView()
+            case .access: AccessView()
+            case .resources: ResourcesView()
+            default:
+                Text("\(model.page.rawValue) — coming up in the next build.").foregroundStyle(.secondary)
+            }
         }
     }
 }

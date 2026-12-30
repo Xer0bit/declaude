@@ -2,6 +2,10 @@ import Foundation
 
 typealias JSON = [String: Any]
 
+extension String {
+    func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
+}
+
 extension Dictionary where Key == String, Value == Any {
     func str(_ k: String) -> String {
         if let v = self[k] as? String { return v }
@@ -24,6 +28,10 @@ extension Dictionary where Key == String, Value == Any {
     func strings(_ k: String) -> [String] { arr(k).map { "\($0)" } }
     func obj(_ k: String) -> JSON { self[k] as? JSON ?? [:] }
     func objs(_ k: String) -> [JSON] { arr(k).compactMap { $0 as? JSON } }
+    func has(_ k: String) -> Bool {
+        guard let v = self[k] else { return false }
+        return !(v is NSNull)
+    }
     func objDict(_ k: String) -> [String: JSON] {
         guard let d = self[k] as? JSON else { return [:] }
         var out: [String: JSON] = [:]
