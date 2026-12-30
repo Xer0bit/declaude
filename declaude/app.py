@@ -68,6 +68,11 @@ frame{border:1px solid rgba(250,249,245,.08);border-radius:12px;}
 .pill.ok,.pill.run{background:rgba(134,183,111,.20);color:#a3cf8b;}
 .pill.off{background:rgba(250,249,245,.07);color:#9b9990;}
 .mono{font-family:monospace;font-size:12px;}
+.sev-high{color:#ff8f86;}
+.sev-medium{color:#e8c27a;}
+.sev-low,.sev-info{color:#9b9990;}
+viewswitcher button{border-radius:99px;}
+viewswitcher button:checked{background:rgba(250,249,245,.10);}
 .section{font-size:11px;letter-spacing:1.6px;font-weight:700;color:#9b9990;margin-top:8px;}
 .rulebox{background:#1f1e1d;border:1px solid rgba(250,249,245,.07);border-radius:10px;padding:14px;font-family:monospace;font-size:12px;color:#c2c0b6;}
 switch:checked{background:#6f9f5b;}
@@ -83,6 +88,9 @@ from .ui_common import *  # noqa: F401,F403,E402
 from .ui_common import esc, ago, icon_btn, text_btn  # noqa: E402
 from .manage_ui import ManageUI  # noqa: E402
 from .gov_ui import GovUI  # noqa: E402
+from .home_ui import HomeUI  # noqa: E402
+from .help_text import page_help  # noqa: E402
+from .advice import guard_checks  # noqa: E402
 
 
 class Spark(Gtk.Widget):
@@ -124,18 +132,24 @@ class Chart(Gtk.Box):
 
 
 # ------------------------------------------------------------------ window
-PAGES = [("overview", "Overview", "security-high-symbolic"), ("usage", "Usage & limits", "document-properties-symbolic"),
-         ("sessions", "Sessions", "media-playback-start-symbolic"), ("resources", "Resources", "utilities-system-monitor-symbolic"),
-         ("findings", "Findings", "dialog-warning-symbolic"), ("access", "Access", "folder-symbolic"),
-         ("permissions", "Permissions", "security-medium-symbolic"), ("instructions", "Instructions", "document-edit-symbolic"),
-         ("extensions", "Extensions", "application-x-addon-symbolic"), ("ownership", "Ownership", "preferences-system-privacy-symbolic"),
-         ("brain", "Brain & caches", "drive-harddisk-symbolic"), ("network", "Network", "network-wired-symbolic"),
-         ("protection", "Protection", "emblem-system-symbolic")]
+# Five places to go, with related pages as tabs inside each. (section id, label, icon, [(page id, tab label)])
+SECTIONS = [
+    ("home", "Home", "go-home-symbolic", [("overview", "Overview")]),
+    ("activity", "Activity", "view-list-symbolic", [("usage", "Usage & limits"), ("sessions", "Sessions"), ("resources", "Processes")]),
+    ("protect", "Protect", "security-high-symbolic", [("network", "Network"), ("protection", "Firewall & identity"), ("ownership", "Ownership & privacy")]),
+    ("control", "Control", "preferences-system-symbolic", [("permissions", "Permissions"), ("instructions", "Instructions"), ("extensions", "Extensions")]),
+    ("audit", "Audit", "system-search-symbolic", [("findings", "Findings"), ("access", "What Claude can reach"), ("brain", "Memory & caches")]),
+]
+PAGES = [(pid, title, "") for _, _, _, subs in SECTIONS for pid, title in subs]
+# Only icons that exist in BOTH the stock Adwaita theme and common desktop themes (verified; see tests/test_icons.py)
+PAGE_ICONS = {"overview": "go-home-symbolic", "usage": "document-properties-symbolic", "sessions": "media-playback-start-symbolic", "resources": "applications-system-symbolic",
+              "network": "network-wired-symbolic", "protection": "emblem-system-symbolic", "ownership": "preferences-system-privacy-symbolic", "permissions": "security-medium-symbolic",
+              "instructions": "document-edit-symbolic", "extensions": "application-x-addon-symbolic", "findings": "dialog-warning-symbolic", "access": "folder-symbolic", "brain": "drive-harddisk-symbolic"}
 CAT_TITLES = {"secrets": "Secrets and credentials", "browser": "Browser", "files": "Files and folders", "exec": "Running code",
               "network": "Network", "cost": "Resource cost", "isolation": "Isolation", "persistence": "Persistence"}
 
 
-class Win(ManageUI, GovUI, Adw.ApplicationWindow):
+class Win(HomeUI, ManageUI, GovUI, Adw.ApplicationWindow):
     def __init__(self, app, start_page="overview"):
         super().__init__(application=app, title="DeClaude", default_width=1240, default_height=820)
         self.data, self.state = None, None
@@ -152,21 +166,22 @@ class Win(ManageUI, GovUI, Adw.ApplicationWindow):
         sb.add_top_bar(hb)
         self.lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE); self.lb.add_css_class("navigation-sidebar")
         self.badges = {}
-        for pid, title, icon in PAGES:
-            row = Gtk.ListBoxRow(); row.pid = pid
-            box = Gtk.Box(spacing=10, margin_top=9, margin_bottom=9, margin_start=10, margin_end=10)
+        for i, (sid, title, icon, subs) in enumerate(SECTIONS):
+            row = Gtk.ListBoxRow(); row.pid = sid; row.set_tooltip_text(f"{title}  (Ctrl+{i + 1})")
+            box = Gtk.Box(spacing=10, margin_top=10, margin_bottom=10, margin_start=10, margin_end=10)
             box.append(Gtk.Image.new_from_icon_name(icon)); t = Gtk.Label(label=title, xalign=0, hexpand=True); box.append(t)
             b = Gtk.Label(label="", valign=Gtk.Align.CENTER); b.add_css_class("pill"); b.add_css_class("info"); b.set_visible(False)
-            box.append(b); self.badges[pid] = b
+            box.append(b); self.badges[sid] = b
             row.set_child(box); self.lb.append(row)
         self.lb.connect("row-selected", self.on_nav)
         sb.set_content(self.lb)
         split.set_sidebar(Adw.NavigationPage(child=sb, title="DeClaude"))
         # content
-        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=180)
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=160)
+        self.wake = threading.Event(); self.ui_load()
         self.build_pages()
         ct = Adw.ToolbarView(); self.chead = Adw.HeaderBar()
-        self.ctitle = Adw.WindowTitle(title="", subtitle=""); self.chead.set_title_widget(self.ctitle)
+        self.switcher = Adw.ViewSwitcher(policy=Adw.ViewSwitcherPolicy.WIDE); self.chead.set_title_widget(self.switcher)
         self.live = Gtk.Label(label="connecting…"); self.live.add_css_class("pill"); self.live.add_css_class("off"); self.chead.pack_end(self.live)
         ct.add_top_bar(self.chead); ct.set_content(self.stack)
         split.set_content(Adw.NavigationPage(child=ct, title="Overview"))
@@ -177,25 +192,42 @@ class Win(ManageUI, GovUI, Adw.ApplicationWindow):
 
     # ---------------- navigation
     def go_page(self, name):
-        for i, (pid, _, _) in enumerate(PAGES):
-            if pid == name:
-                self.lb.select_row(self.lb.get_row_at_index(i))
+        sid = self.page_section.get(name) or (name if name in self.sections else None)
+        if not sid: return False
+        self.lb.select_row(self.lb.get_row_at_index([x[0] for x in SECTIONS].index(sid)))
+        if name in self.page_section:
+            self.sections[sid].set_visible_child_name(name)
         return False
 
     def on_nav(self, lb, row):
         if not row: return
+        vs = self.sections[row.pid]
         self.stack.set_visible_child_name(row.pid)
+        self.switcher.set_stack(vs)
+        self.switcher.set_visible(vs.get_pages().get_n_items() > 1)
 
     def build_pages(self):
-        self.pages = {}
-        heads = {"overview": "Overview", "findings": "Findings", "sessions": "Sessions", "resources": "Resources", "access": "Access", "permissions": "Permissions", "usage": "Usage & limits", "instructions": "Instructions", "extensions": "Extensions", "ownership": "Ownership", "brain": "Brain & caches", "network": "Network", "protection": "Protection"}
-        for pid, _, _ in PAGES:
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-            self.pages[pid] = box
-            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-            outer.append(lbl(heads[pid], "pagetitle")); outer.append(box)
-            self.stack.add_named(page_scroller(outer, 1200 if pid == "resources" else 980), pid)
-        self.init_overview(); self.init_resources()
+        self.pages, self.sections, self.page_section, self.page_scroller, self._box_scroller = {}, {}, {}, {}, {}
+        for sid, stitle, _, subs in SECTIONS:
+            vs = Adw.ViewStack(); self.sections[sid] = vs
+            for pid, ptitle in subs:
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+                box.append(lbl("Reading your system…", "sub"))                       # replaced by the first real build
+                self.pages[pid] = box
+                outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+                head = Gtk.Box(spacing=6); head.append(lbl(ptitle, "pagetitle")); h = page_help(pid); h.set_valign(Gtk.Align.CENTER); head.append(h)
+                outer.append(head); outer.append(box)
+                sc = page_scroller(outer, 1200 if pid == "resources" else 980)
+                self.page_scroller[pid], self.page_section[pid], self._box_scroller[id(box)] = sc, sid, sc
+                vs.add_titled_with_icon(sc, pid, ptitle, PAGE_ICONS[pid])
+            self.stack.add_named(vs, sid)
+        self.init_overview(); self.init_resources(); self.install_shortcuts()
+
+    def install_shortcuts(self):
+        sc = Gtk.ShortcutController(); sc.set_scope(Gtk.ShortcutScope.GLOBAL)
+        for i, (sid, _, _, _) in enumerate(SECTIONS):
+            sc.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string(f"<Control>{i + 1}"), Gtk.CallbackAction.new(lambda *_a, sid=sid: self.go_page(sid) or True)))
+        self.add_controller(sc)
 
     # ---------------- polling
     def poll(self):
@@ -211,20 +243,29 @@ class Win(ManageUI, GovUI, Adw.ApplicationWindow):
             except Exception as e:
                 GLib.idle_add(self.offline, str(e))
             n += 1
-            time.sleep(2)
+            self.wake.wait(2); self.wake.clear()
 
     def scroll_top(self):
-        for pid in self.pages:
-            sc = self.stack.get_child_by_name(pid)
-            if sc: sc.get_vadjustment().set_value(0)
+        for sc in self.page_scroller.values():
+            sc.get_vadjustment().set_value(0)
         return False
 
     def offline(self, msg):
         self.live.set_label("DAEMON OFFLINE"); self.live.remove_css_class("run"); self.live.add_css_class("off")
 
+    def user_is_busy(self):
+        """True while you are typing in a field or have a dropdown open: a rebuild now would wipe what you are doing."""
+        w = self.get_focus()
+        while w is not None:
+            if isinstance(w, (Gtk.Popover, Gtk.TextView)) or (isinstance(w, Gtk.Editable) and not isinstance(w, Gtk.SpinButton) and w.get_text() != ""):
+                return True
+            w = w.get_parent()
+        return False
+
     def changed(self, key, obj):
         h = hash(json.dumps(obj, sort_keys=True, default=str))
         if self.sig.get(key) == h: return False
+        if self.sig.get(key) is not None and self.user_is_busy(): return False      # try again on the next refresh
         self.sig[key] = h; return True
 
     def refresh(self, d, s, mg=None):
@@ -234,10 +275,14 @@ class Win(ManageUI, GovUI, Adw.ApplicationWindow):
             return False
         first = not getattr(self, "_seen", False); self._seen = True
         import traceback
+        import os, time as _t
         for fn, args in ((self.update_overview, (d, s)), (self.update_findings, (d,)), (self.update_resources, (d,)),
                          (self.update_access, (d,)), (self.update_network, (d, s)), (self.update_protection, (d, s))):
             try:
+                t0 = _t.perf_counter()
                 fn(*args)
+                if os.environ.get("DC_PROFILE"):
+                    print(f"[profile] {fn.__name__:<24} {(_t.perf_counter() - t0) * 1000:7.1f} ms", file=sys.stderr, flush=True)
             except Exception:
                 print(f"[declaude] {fn.__name__} failed:\n{traceback.format_exc()}", file=sys.stderr, flush=True)
         if mg:
@@ -246,11 +291,16 @@ class Win(ManageUI, GovUI, Adw.ApplicationWindow):
             GLib.idle_add(self.scroll_top); GLib.timeout_add(1500, self.scroll_top)   # again once content has grown
         f = d["access"]["findings"] if d.get("access") else []
         hi = len([x for x in f if x["sev"] == "high"])
-        self.badges["findings"].set_visible(hi > 0); self.badges["findings"].set_label(str(hi)); self.badges["findings"].remove_css_class("info"); self.badges["findings"].add_css_class("high")
+        self.badges["audit"].set_visible(hi > 0); self.badges["audit"].set_label(str(hi)); self.badges["audit"].remove_css_class("info"); self.badges["audit"].add_css_class("high")
         return False
 
     # ---------------- helpers
     def clear(self, box):
+        sc = getattr(self, "_box_scroller", {}).get(id(box))
+        if sc is not None:                                    # a page is being rebuilt: put the scroll position back afterwards
+            adj = sc.get_vadjustment(); keep = adj.get_value()
+            if keep > 1:
+                GLib.idle_add(lambda: adj.set_value(min(keep, max(0, adj.get_upper() - adj.get_page_size()))) and False)
         c = box.get_first_child()
         while c:
             n = c.get_next_sibling(); box.remove(c); c = n
@@ -265,15 +315,11 @@ class Win(ManageUI, GovUI, Adw.ApplicationWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def guard_score(self, g, fw):
-        checks = [("Traffic routed through the guard proxy", g.get("proxied")),
-                  ("Direct internet access blocked by the firewall", fw.get("active") and g.get("in_scope")),
-                  ("Machine ID and hostname replaced", g.get("sandboxed") and g.get("fake_machine_id")),
-                  ("Running in its own tracked process scope", g.get("in_scope"))]
-        return checks, sum(1 for _, ok in checks if ok)
+        return guard_checks(g, fw)
 
     # ================= OVERVIEW
     def init_overview(self):
-        b = self.pages["overview"]
+        b = self.pages["overview"]; self.clear(b)
         self.hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8); self.hero.add_css_class("hero")
         self.hero_title = lbl("", "title", wrap=True); self.hero_body = lbl("", "body", wrap=True)
         self.hero_checks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, margin_top=6)
@@ -281,51 +327,49 @@ class Win(ManageUI, GovUI, Adw.ApplicationWindow):
         self.hero_btn.connect("clicked", lambda *_: self.confirm_restart())
         for w in (self.hero_title, self.hero_body, self.hero_checks, self.hero_btn): self.hero.append(w)
         b.append(self.hero)
+        self.rec_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); b.append(self.rec_box)
         self.tiles = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6, min_children_per_line=2, column_spacing=12, row_spacing=12, homogeneous=True)
-        self.t = {k: tile(c, "–") for k, c in (("proc", "Processes"), ("cpu", "CPU"), ("ram", "Memory"), ("net", "Connections"), ("blk", "Blocked"), ("drop", "Firewall drops"))}
+        self.t = {k: tile(c, "–") for k, c in (("proc", "Programs running"), ("cpu", "Processor"), ("ram", "Memory"), ("net", "Connections"), ("blk", "Blocked"), ("drop", "Leaks stopped"))}
         for t in self.t.values(): self.tiles.append(t)
         b.append(self.tiles)
-        b.append(lbl("RESOURCE USE · LAST FEW MINUTES", "section")); self.ov_chart = Chart(130); b.append(self.ov_chart)
-        b.append(lbl("NEEDS YOUR ATTENTION", "section"))
+        b.append(lbl("WHAT CLAUDE COSTS YOUR COMPUTER · LAST FEW MINUTES", "section")); self.ov_chart = Chart(130); b.append(self.ov_chart)
         self.attn = Adw.PreferencesGroup(); b.append(self.attn)
 
     def update_overview(self, d, s):
         snap, acc, g, fw = d["snap"], d["access"], d["guard"], d["firewall"]
         if not g.get("running"):
-            self.hero.set_css_classes(["hero", "mid"]); self.hero_title.set_label("Claude Desktop is not running")
-            self.hero_body.set_label("Start it through the guard and it is protected from the first packet.")
-            self.clear(self.hero_checks); self.hero_btn.set_label("Start Claude inside the guard"); self.hero_btn.set_visible(True)
+            self.hero.set_css_classes(["hero", "mid"]); self.hero_title.set_label("Claude isn't running")
+            self.hero_body.set_label("Start it from DeClaude and it is protected from its very first connection.")
+            self.clear(self.hero_checks); self.hero_btn.set_label("Start Claude protected"); self.hero_btn.set_visible(True)
         else:
             checks, n = self.guard_score(g, fw)
-            cls, title = ("good", "Claude is guarded") if n == 4 else ("bad", "Claude is running unprotected") if n == 0 else ("mid", "Claude is only partly guarded")
+            cls, title = ("good", "Claude is protected") if n == 4 else ("bad", "Claude isn't protected") if n == 0 else ("mid", "Claude is partly protected")
             self.hero.set_css_classes(["hero", cls]); self.hero_title.set_label(title)
-            self.hero_body.set_label({"good": "Every connection goes through the guard, direct access is firewalled, and your identity is masked.",
-                                      "bad": "This Claude was started outside the guard. It talks to the internet directly, sees your real machine ID, and nothing here can block it until you restart it inside the guard.",
-                                      "mid": "Some protections are active, but not all. See below."}[cls])
+            self.hero_body.set_label({"good": "Everything it does online goes through DeClaude, it cannot go around it, and your computer's identity is hidden.",
+                                      "bad": "It was started outside DeClaude, so it reaches the internet directly and can see your real machine ID. Restart it protected to fix that.",
+                                      "mid": "Some protections are on, but not all of them. The checklist shows which."}[cls])
             self.clear(self.hero_checks)
             for text, ok in checks:
                 self.hero_checks.append(lbl(("✓  " if ok else "✕  ") + text, "check", "ok" if ok else "no"))
-            self.hero_btn.set_visible(n < 4); self.hero_btn.set_label("Restart Claude inside the guard…")
+            self.hero_btn.set_visible(n < 4); self.hero_btn.set_label("Restart protected…")
         self.t["proc"].big.set_label(str(snap["count"]))
         roles = {}
         for p in snap["procs"]: roles[p["role"]] = roles.get(p["role"], 0) + 1
-        self.t["proc"].sub.set_label(f"{roles.get('claude code',0)} agents · {roles.get('mcp server',0)} MCP servers")
-        self.t["cpu"].big.set_label(f"{snap['total_cpu']:.0f}%"); self.t["cpu"].sub.set_label("of one core, all Claude processes")
-        self.t["ram"].big.set_label(f"{snap['total_pss_mb']/1024:.1f} GB"); self.t["ram"].sub.set_label("real use (PSS, shared pages once)")
+        self.t["proc"].sub.set_label(f"{roles.get('claude code',0)} agent sessions · {roles.get('mcp server',0)} tool servers")
+        self.t["cpu"].big.set_label(f"{snap['total_cpu']:.0f}%"); self.t["cpu"].sub.set_label("all of Claude together (100% = one core)")
+        self.t["ram"].big.set_label(f"{snap['total_pss_mb']/1024:.1f} GB"); self.t["ram"].sub.set_label("what Claude really uses")
         ev = s["events"]; blk = len([e for e in ev if e["action"] == "block"])
-        self.t["net"].big.set_label(str(len(ev))); self.t["net"].sub.set_label("seen by the proxy")
-        self.t["blk"].big.set_label(str(blk)); self.t["blk"].sub.set_label("refused by your rules")
+        self.t["net"].big.set_label(str(len(ev))); self.t["net"].sub.set_label("times Claude reached out")
+        self.t["blk"].big.set_label(str(blk)); self.t["blk"].sub.set_label("stopped by your rules")
         self.t["drop"].big.set_label(str(fw.get("drops_packets", 0)) if fw.get("active") else "off")
-        self.t["drop"].sub.set_label("packets that tried to skip the proxy" if fw.get("active") else "firewall not loaded")
+        self.t["drop"].sub.set_label("attempts to go around DeClaude" if fw.get("active") else "firewall not loaded")
         self.ov_chart.set_history(d["history"])
-        top = [f for f in acc["findings"] if f["sev"] in ("high", "warn")][:5] if acc else []
-        if self.changed("attn", top):
-            parent = self.attn.get_parent(); idx = None
+        f = acc["findings"] if acc else []
+        nh, nw = len([x for x in f if x["sev"] == "high"]), len([x for x in f if x["sev"] == "warn"])
+        if self.changed("attn", (nh, nw)):
             self.pages["overview"].remove(self.attn); self.attn = Adw.PreferencesGroup()
-            for f in top:
-                r = Adw.ActionRow(title=GLib.markup_escape_text(f["title"]), subtitle=GLib.markup_escape_text(f["detail"][:150]), subtitle_lines=2, title_lines=2)
-                r.add_suffix(pill(f["sev"], f["sev"])); self.attn.add(r)
-            self.pages["overview"].append(self.attn)
+            r = Adw.ActionRow(title="Everything DeClaude noticed", subtitle=f"{nh} serious and {nw} worth a look" if (nh or nw) else "Nothing serious found")
+            r.add_suffix(text_btn("Open Findings", lambda: self.go_page("findings"))); self.attn.add(r); self.pages["overview"].append(self.attn)
 
     def confirm_restart(self):
         sess = [p for p in (self.data["snap"]["procs"] if self.data else []) if p["role"] == "claude code"]
@@ -364,12 +408,12 @@ class Win(ManageUI, GovUI, Adw.ApplicationWindow):
 
     # ================= RESOURCES
     def init_resources(self):
-        b = self.pages["resources"]
-        b.append(lbl("Where the CPU and memory go. CPU is measured as a delta between samples (not a lifetime average); memory is PSS, so shared pages are counted once.", "sub", wrap=True))
+        b = self.pages["resources"]; self.clear(b)
+        b.append(lbl("Where your processor time and memory go. Memory is counted fairly: pages Claude's programs share are counted once, not once each.", "sub", wrap=True))
         self.res_chart = Chart(150); b.append(self.res_chart)
         self.ctl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12); b.append(self.ctl_box)
-        b.append(lbl("BY ROLE", "section")); self.roles_grp = Adw.PreferencesGroup(); b.append(self.roles_grp)
-        b.append(lbl("EVERY PROCESS", "section"))
+        b.append(lbl("WHAT'S RUNNING", "section")); self.roles_grp = Adw.PreferencesGroup(); b.append(self.roles_grp)
+        b.append(lbl("ALL PROGRAMS", "section"))
         self.store = Gtk.ListStore(int, str, float, float, int, str, str, str, str)
         self.iters = {}
         tv = Gtk.TreeView(model=self.store, enable_search=False); tv.set_headers_clickable(True)
@@ -661,11 +705,14 @@ class App(Adw.Application):
                 yield from walk(c)
                 c = c.get_next_sibling()
         tot = {"buttons": 0, "switches": 0, "combos": 0, "entries": 0}
+        win.advanced = True                                    # advanced groups are hidden by default; cover them too
+        for k in ("perms", "brain", "instr", "ext"): win.sig.pop(k, None)
+        if win.mg: win.update_manage(win.mg)
         for pid, _, _ in PAGES:
             win.go_page(pid)
             if pid == "resources":
                 win.tv.get_selection().select_path(Gtk.TreePath.new_first())
-            for w in list(walk(win.stack.get_child_by_name(pid))) + (list(walk(win.procbar_holder)) if False else []):
+            for w in list(walk(win.page_scroller[pid])):
                 try:
                     if isinstance(w, Adw.SwitchRow):
                         w.set_active(not w.get_active()); tot["switches"] += 1
@@ -673,12 +720,63 @@ class App(Adw.Application):
                         n = w.get_model().get_n_items(); w.set_selected((w.get_selected() + 1) % n); tot["combos"] += 1
                     elif isinstance(w, Adw.EntryRow):
                         w.set_text("Bash(ls:*)"); w.emit("apply"); tot["entries"] += 1
-                    elif isinstance(w, Gtk.Button) and w.get_sensitive() and w.get_mapped() is not None:
+                    elif isinstance(w, Gtk.MenuButton):
+                        # every (i) button must carry a real explanation; opening is proven by the real-click test below
+                        pop = w.get_popover(); lab = pop.get_child() if pop else None
+                        assert isinstance(lab, Gtk.Label) and len(lab.get_label()) > 30, "info popover has no real explanation"
+                        tot["popovers"] = tot.get("popovers", 0) + 1
+                    elif isinstance(w, Gtk.Button) and not isinstance(w.get_parent(), Gtk.MenuButton) and w.get_sensitive() and w.get_mapped() is not None:
                         w.emit("clicked"); tot["buttons"] += 1
                 except Exception as e:
                     print(f"SELFTEST-ERROR on {pid}: {type(w).__name__}: {e}", file=sys.stderr, flush=True)
         print("SELFTEST-DONE", tot, flush=True)
-        GLib.timeout_add(1500, lambda: (self.quit(), False)[1])
+        GLib.timeout_add(3500, self.run_clicktest, win)           # let the requests the synthetic clicks started finish first
+        return False
+
+    def run_clicktest(self, win):
+        """A REAL pointer click through the X server (xdotool), not a synthetic signal: does an (i) button open its popover,
+        and does Escape close it? Only meaningful on a virtual display, so it is skipped when xdotool is missing."""
+        import shutil, subprocess
+        def finish(msg):
+            print("CLICKTEST", msg, flush=True); GLib.timeout_add(800, lambda: (self.quit(), False)[1]); return False
+        if not shutil.which("xdotool") or os.environ.get("WAYLAND_DISPLAY"):
+            return finish("skipped")
+        win.go_page("permissions")
+        while win.get_visible_dialog() is not None:          # the synthetic clicks above opened dialogs; a modal one blocks real clicks
+            win.get_visible_dialog().force_close()
+        def walk(w):
+            c = w.get_first_child()
+            while c:
+                yield c; yield from walk(c); c = c.get_next_sibling()
+        def step():
+            while win.get_visible_dialog() is not None:      # replies to earlier requests open viewer dialogs late: close them right before clicking
+                win.get_visible_dialog().force_close()
+            btn = next((w for w in walk(win.page_scroller["permissions"]) if isinstance(w, Gtk.MenuButton) and w.get_mapped()), None)
+            if btn is None: return finish("no info button found on the page")
+            ok, pt = btn.compute_point(win, Graphene.Point().init(btn.get_width() / 2, btn.get_height() / 2))
+            g = subprocess.run("xdotool search --onlyvisible --name DeClaude | head -1 | xargs xdotool getwindowgeometry --shell", shell=True, capture_output=True, text=True).stdout
+            geo = dict(l.split("=") for l in g.split() if "=" in l)
+            x, y = int(geo.get("X", 0)) + int(pt.x), int(geo.get("Y", 0)) + int(pt.y)
+            if os.environ.get("DC_DEBUG_CLICK"):
+                hit = win.pick(pt.x, pt.y, Gtk.PickFlags.DEFAULT)
+                chain = []; w = hit
+                while w is not None and len(chain) < 7: chain.append(type(w).__name__); w = w.get_parent()
+                print(f"[click] widget under the point: {' < '.join(chain)} | visible dialog now: {win.get_visible_dialog()} | stack visible section: {win.stack.get_visible_child_name()} | page: {win.sections['control'].get_visible_child_name()} | is btn mapped/visible: {btn.get_mapped()}/{btn.is_visible()}", flush=True)
+                print(f"[click] button {btn.get_width()}x{btn.get_height()} at window ({pt.x:.0f},{pt.y:.0f}) | window geometry {geo} | screen target ({x},{y}) | mapped={btn.get_mapped()} sensitive={btn.get_sensitive()}", flush=True)
+            subprocess.run("xdotool search --onlyvisible --name DeClaude | head -1 | xargs xdotool windowfocus", shell=True)    # no window manager here: give it focus like a desktop would
+            subprocess.run(["xdotool", "mousemove", str(x), str(y)]); GLib.timeout_add(350, clicked, btn, x, y); return False
+        def clicked(btn, x, y):
+            if os.environ.get("DC_DEBUG_CLICK"):
+                print("[click] pointer is at", subprocess.run(["xdotool", "getmouselocation"], capture_output=True, text=True).stdout.strip(), flush=True)
+                subprocess.run("import -window root /tmp/click-before.png", shell=True)
+            subprocess.run(["xdotool", "click", "1"]); GLib.timeout_add(700, check_open, btn); return False
+        def check_open(btn):
+            opened = btn.get_popover().is_visible()
+            subprocess.run(["xdotool", "key", "Escape"]); GLib.timeout_add(500, check_closed, btn, opened); return False
+        def check_closed(btn, opened):
+            closed = not btn.get_popover().is_visible()
+            return finish(f"real click opened the popover: {opened} | Escape closed it: {closed}")
+        GLib.timeout_add(700, step)
         return False
 
     def shoot(self, win, tries=0):

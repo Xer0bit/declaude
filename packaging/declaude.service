@@ -1,0 +1,11 @@
+[Unit]
+Description=DeClaude daemon (proxy, inspector, firewall control)
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/declaude serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -3,9 +3,38 @@
   declaude serve                 start proxy (8899) + dashboard (8898)
   declaude run [--sandbox]       launch Claude Desktop through the proxy
 """
-import argparse, sys
+import argparse, os, subprocess, sys, time, urllib.request
+from . import __version__
 from .policy import Policy
 from . import sandbox
+
+
+def daemon_up(ui_port=8898, timeout=1.5):
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{ui_port}/api/state", headers={"X-Guard": "1"}), timeout=timeout).read(1)
+        return True
+    except Exception:
+        return False
+
+
+def ensure_daemon(ui_port=8898, wait=10.0, spawn=None):
+    """Start the daemon if it is not running (the proxy that guards Claude lives in it), and wait until it answers.
+    `declaude run` needs it, and someone who just installed the package may not have enabled the login service."""
+    if daemon_up(ui_port):
+        return True
+    (spawn or _spawn_daemon)()
+    end = time.time() + wait
+    while time.time() < end:
+        if daemon_up(ui_port, timeout=1):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def _spawn_daemon():
+    pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.Popen([sys.executable, "-m", "declaude.cli", "serve"], start_new_session=True, cwd=pkg_parent,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def cmd_serve(a):
@@ -16,6 +45,8 @@ def cmd_serve(a):
 def cmd_run(a):
     """Start Claude Desktop inside the guard (scope + proxy + firewall + sandbox). Quit Claude first."""
     from . import manage
+    if not ensure_daemon():
+        sys.exit("declaude: the daemon did not start; try `declaude serve` in a terminal to see why")
     print("declaude: applied queued changes:", manage.apply_pending()) if (manage.pending()["clear"] or manage.pending()["prefs"]) else None
     if sys.platform == "darwin":
         from . import macos
@@ -42,6 +73,7 @@ def cmd_app(a):
 
 def main():
     ap = argparse.ArgumentParser(prog="declaude")
+    ap.add_argument("--version", action="version", version=f"declaude {__version__}")
     ap.add_argument("--proxy-port", type=int, default=8899)
     sp = ap.add_subparsers(dest="cmd", required=True)
     s = sp.add_parser("serve"); s.add_argument("--ui-port", type=int, default=8898); s.add_argument("--demo", action="store_true", help="serve fictional data (no /proc, no firewall)"); s.set_defaults(f=cmd_serve)

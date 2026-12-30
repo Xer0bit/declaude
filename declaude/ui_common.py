@@ -112,3 +112,44 @@ def text_btn(label, cb, css=None):
     b.connect("clicked", lambda *_: cb()); return b
 
 
+
+
+def info_btn(text):
+    """A small (i) button that explains something in plain words in a popover."""
+    pop = Gtk.Popover()
+    pop.set_child(Gtk.Label(label=text, wrap=True, max_width_chars=46, xalign=0, margin_top=12, margin_bottom=12, margin_start=14, margin_end=14))
+    b = Gtk.MenuButton(icon_name="help-about-symbolic", popover=pop, valign=Gtk.Align.CENTER)
+    b.add_css_class("flat"); b.add_css_class("circular"); b.set_tooltip_text("What is this?")
+    return b
+
+
+def _ui_file():
+    """Where UI preferences live. Demo and test runs (DECLAUDE_API set) use a temp folder so they never touch real preferences."""
+    if os.environ.get("DECLAUDE_HOME"):
+        base = os.environ["DECLAUDE_HOME"]
+    elif os.environ.get("DECLAUDE_API"):
+        import tempfile
+        base = os.path.join(tempfile.gettempdir(), "declaude-demo-ui")
+    else:
+        base = os.path.join(HOME, ".config", "declaude")
+    return os.path.join(base, "ui.json")
+
+
+def load_ui():
+    try:
+        with open(_ui_file()) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_ui(d):
+    try:
+        os.makedirs(os.path.dirname(_ui_file()), exist_ok=True)
+        tmp = _ui_file() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, _ui_file())
+    except Exception:
+        pass

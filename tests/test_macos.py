@@ -145,6 +145,7 @@ def test_firewall_unavailable():
 
 def test_cli_run_no_sandbox_flag_and_daemon_down(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DECLAUDE_HOME", str(tmp_path / "conf"))
+    monkeypatch.setattr(cli, "ensure_daemon", lambda *a, **k: True)
     monkeypatch.setattr(macos, "daemon_up", lambda port: False)
     monkeypatch.setattr(sys, "argv", ["declaude", "--proxy-port", "18999", "run", "--no-sandbox"])
     with pytest.raises(SystemExit) as e:
@@ -152,12 +153,13 @@ def test_cli_run_no_sandbox_flag_and_daemon_down(tmp_path, monkeypatch, capsys):
     assert "daemon is not running" in str(e.value.code)
 
 
-def test_cli_run_subprocess_daemon_down(tmp_path):
-    port = "18997"
-    r = subprocess.run([sys.executable, "-m", "declaude.cli", "--proxy-port", port, "run", "--no-sandbox"],
-                       cwd=str(Path(__file__).resolve().parent.parent), capture_output=True, text=True,
-                       env={**os.environ, "DECLAUDE_HOME": str(tmp_path / "conf")}, timeout=30)
-    assert r.returncode != 0 and "daemon is not running" in r.stderr
+def test_cli_run_mac_daemon_did_not_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("DECLAUDE_HOME", str(tmp_path / "conf"))
+    monkeypatch.setattr(cli, "ensure_daemon", lambda *a, **k: False)
+    monkeypatch.setattr(sys, "argv", ["declaude", "run"])
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert "the daemon did not start" in str(e.value.code)
 
 
 from declaude import demo
@@ -225,6 +227,7 @@ def test_claude_bin_finds_local_bin_under_launchd_path(tmp_path, monkeypatch):
 def test_cli_run_mac_sandbox_is_opt_in(tmp_path, monkeypatch):
     import types
     monkeypatch.setenv("DECLAUDE_HOME", str(tmp_path / "conf"))
+    monkeypatch.setattr(cli, "ensure_daemon", lambda *a, **k: True)
     monkeypatch.setattr(macos, "daemon_up", lambda port: True)
     monkeypatch.setattr(M, "apply_pending", lambda: {"clear": [], "prefs": []})
     monkeypatch.setattr(M, "pending", lambda: {"clear": [], "prefs": []})

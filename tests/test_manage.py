@@ -220,7 +220,10 @@ def test_real_gio_trash_is_recoverable(tmp_path):
     M.trash.__wrapped__ if hasattr(M.trash, "__wrapped__") else None
     from declaude import manage as real
     import importlib; real = importlib.reload(real)
-    real.trash(scratch)
+    try:
+        real.trash(scratch)
+    except (RuntimeError, FileNotFoundError) as e:                    # a headless CI box may have no working trash backend
+        scratch.unlink(missing_ok=True); pytest.skip(f"gio trash is not usable here: {e}")
     assert not scratch.exists()
     trashed = Path.home() / ".local/share/Trash/files" / scratch.name
     assert trashed.exists() and trashed.read_text() == "recover me"
