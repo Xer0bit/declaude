@@ -104,3 +104,50 @@ def test_proc_action_refuses_reused_pid(monkeypatch):
     monkeypatch.setattr(libproc, "exe", lambda pid: exe)
     monkeypatch.setattr(M.os, "kill", lambda pid, sig: killed.append((pid, sig)))
     assert M.proc_action(4242, "term", snap)["ok"] is True and killed == [(4242, 15)]
+
+
+import json, subprocess
+from declaude import cli, daemon, libproc as _lp
+
+
+def test_daemon_mac_selects_inspector():
+    assert daemon.I.__name__ == "declaude.inspector_mac"
+
+
+def test_guard_state_proxied_sandboxed(monkeypatch):
+    d = daemon.Daemon.__new__(daemon.Daemon)
+    d.proxy_port = 8899
+    snap = {"procs": [{"pid": 500, "role": "desktop main"}]}
+    monkeypatch.setattr(_lp, "args", lambda pid: ["Claude", "--proxy-server=http://127.0.0.1:8899"])
+    monkeypatch.setattr(_lp, "bsdinfo", lambda pid: {"ppid": 490})
+    monkeypatch.setattr(_lp, "exe", lambda pid: "/usr/bin/sandbox-exec" if pid == 490 else "/Applications/Claude.app/Contents/MacOS/Claude")
+    g = d.guard_state(snap)
+    assert g["running"] is True and g["proxied"] is True and g["sandboxed"] is True
+    assert g["fake_machine_id"] is False and g["in_scope"] is False
+    assert d.guard_state({"procs": []}) == {"running": False}
+
+
+def test_firewall_unavailable():
+    d = daemon.Daemon.__new__(daemon.Daemon)
+    assert d.firewall_status()["available"] is False
+    with pytest.raises(ValueError, match="not available on macOS"):
+        d.firewall_action("enable")
+    with pytest.raises(ValueError, match="not available on macOS"):
+        d.set_fw_port(22, True)
+
+
+def test_cli_run_no_sandbox_flag_and_daemon_down(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DECLAUDE_HOME", str(tmp_path / "conf"))
+    monkeypatch.setattr(macos, "daemon_up", lambda port: False)
+    monkeypatch.setattr(sys, "argv", ["declaude", "--proxy-port", "18999", "run", "--no-sandbox"])
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert "daemon is not running" in str(e.value.code)
+
+
+def test_cli_run_subprocess_daemon_down(tmp_path):
+    port = "18997"
+    r = subprocess.run([sys.executable, "-m", "declaude.cli", "--proxy-port", port, "run", "--no-sandbox"],
+                       cwd=str(Path(__file__).resolve().parent.parent), capture_output=True, text=True,
+                       env={**os.environ, "DECLAUDE_HOME": str(tmp_path / "conf")}, timeout=30)
+    assert r.returncode != 0 and "daemon is not running" in r.stderr
