@@ -213,6 +213,7 @@ def test_orphan_mcp_servers_detected(env):
     assert [o["pid"] for o in M.orphans(snap)] == [3]
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="Linux-only: freedesktop Trash")
 def test_real_gio_trash_is_recoverable(tmp_path):
     scratch = Path(os.environ.get("TMPDIR", "/tmp")) / "declaude-trash-test.txt"
     scratch.write_text("recover me")

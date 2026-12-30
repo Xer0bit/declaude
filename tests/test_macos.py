@@ -60,3 +60,47 @@ def test_daemon_up():
     finally:
         s.close()
     assert macos.daemon_up(port) is False
+
+
+from declaude import manage as M, libproc
+
+
+def test_desktop_home_library(tmp_path, monkeypatch):
+    monkeypatch.setattr(M, "HOME", tmp_path); monkeypatch.delenv("DECLAUDE_DESKTOP_HOME", raising=False)
+    assert M.desktop_home() == tmp_path / "Library/Application Support/Claude"
+
+
+def test_trash_uses_macos_trash(tmp_path, monkeypatch):
+    t = tmp_path / "Trash"; monkeypatch.setattr(macos, "TRASH_DIR", t)
+    f = tmp_path / "x.txt"; f.write_text("hi")
+    M.trash(f)
+    assert not f.exists() and [p.read_text() for p in t.iterdir()] == ["hi"]
+
+
+def test_registry_mac_logs(tmp_path, monkeypatch):
+    monkeypatch.setattr(M, "HOME", tmp_path); monkeypatch.setattr(macos, "HOME", tmp_path)
+    monkeypatch.delenv("DECLAUDE_DESKTOP_HOME", raising=False); monkeypatch.delenv("DECLAUDE_CLAUDE_HOME", raising=False)
+    reg = {r[0]: r for r in M.registry()}
+    assert reg["d_logs"][2] == [macos.logs_dir()]
+    assert reg["d_web"][2][0].parent == tmp_path / "Library/Application Support/Claude"
+
+
+def test_scope_control_unavailable_on_mac():
+    with pytest.raises(ValueError, match="not available on macOS"):
+        M.scope_control("freeze")
+
+
+def test_scope_state_none():
+    assert M.scope_state() is None
+
+
+def test_proc_action_refuses_reused_pid(monkeypatch):
+    exe = "/Applications/Claude.app/Contents/MacOS/Claude"
+    snap = {"procs": [{"pid": 4242, "exe": exe, "role": "desktop main", "ppid": 1, "cmd": "Claude"}]}
+    monkeypatch.setattr(libproc, "exe", lambda pid: "/Applications/other")
+    with pytest.raises(ValueError, match="reused"):
+        M.proc_action(4242, "term", snap)
+    killed = []
+    monkeypatch.setattr(libproc, "exe", lambda pid: exe)
+    monkeypatch.setattr(M.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    assert M.proc_action(4242, "term", snap)["ok"] is True and killed == [(4242, 15)]

@@ -12,6 +12,7 @@ internal preferences, and process/cgroup control. Rules that every action here f
 import json, os, re, shutil, signal, subprocess, threading, time
 from pathlib import Path
 from .policy import CONF_DIR
+from .macos import IS_MAC
 
 HOME = Path.home()
 BACKUPS = CONF_DIR / "backups"
@@ -23,7 +24,11 @@ def claude_home():
 
 
 def desktop_home():
-    return Path(os.environ.get("DECLAUDE_DESKTOP_HOME", HOME / ".config" / "Claude"))
+    if os.environ.get("DECLAUDE_DESKTOP_HOME"):
+        return Path(os.environ["DECLAUDE_DESKTOP_HOME"])
+    if IS_MAC:
+        return HOME / "Library" / "Application Support" / "Claude"
+    return HOME / ".config" / "Claude"
 
 
 def claude_json():
@@ -139,7 +144,10 @@ def restore_latest(path):
 
 # ============================================================ trash / delete
 def trash(path):
-    """Recoverable removal (freedesktop Trash). Raises if it cannot, so callers never silently fall back to rm."""
+    """Recoverable removal (freedesktop Trash / macOS Trash). Raises if it cannot, so callers never silently fall back to rm."""
+    if IS_MAC:
+        from . import macos
+        macos.trash(Path(path)); return
     r = subprocess.run(["gio", "trash", "--", str(path)], capture_output=True, text=True, timeout=300)
     if r.returncode:
         raise RuntimeError((r.stderr or "gio trash failed").strip())
@@ -354,12 +362,16 @@ def trash_memory(path):
 # ============================================================ caches
 def registry():
     d, c = desktop_home(), claude_home()
+    logs_paths = [d / "logs"]
+    if IS_MAC:
+        from . import macos
+        logs_paths = [macos.logs_dir()]
     R = [
         # id, label, paths, tier, needs_claude_closed, why
         ("d_web", "Web cache", [d / "Cache", d / "Code Cache", d / "Shared Dictionary"], "cache", True, "Pages, scripts and assets the app downloaded. Rebuilt on demand."),
         ("d_gpu", "GPU shader caches", [d / "GPUCache", d / "GPUPersistentCache", d / "DawnGraphiteCache", d / "DawnWebGPUCache"], "cache", True, "Compiled graphics shaders. Rebuilt on demand."),
         ("d_crash", "Crash dumps", [d / "Crashpad" / "completed", d / "Crashpad" / "pending", d / "Crashpad" / "attachments"], "logs", True, "Memory dumps and reports queued for upload to the vendor."),
-        ("d_logs", "App logs", [d / "logs"], "logs", True, "Claude Desktop's own logs, including connection and device-registry chatter."),
+        ("d_logs", "App logs", logs_paths, "logs", True, "Claude Desktop's own logs, including connection and device-registry chatter."),
         ("c_shell", "Shell snapshots", [c / "shell-snapshots"], "cache", False, "Saved shell environments for agent sessions."),
         ("c_env", "Session environments", [c / "session-env"], "privacy", False, "Per-session environment captures. Can contain variable values."),
         ("c_paste", "Paste cache", [c / "paste-cache"], "privacy", False, "Large text you pasted into sessions."),
@@ -642,10 +654,16 @@ def proc_action(pid, action, snap, nice=10):
     p = procs.get(pid)
     if not p:
         raise ValueError("that process is not part of Claude's process tree")
-    try:
-        exe = os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
-    except OSError:
-        raise ValueError("process already exited")
+    if IS_MAC:
+        from . import libproc
+        exe = libproc.exe(pid)
+        if not exe:
+            raise ValueError("process already exited")
+    else:
+        try:
+            exe = os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+        except OSError:
+            raise ValueError("process already exited")
     if exe != p["exe"]:
         raise ValueError("pid was reused by another program; refusing")
     if pid == os.getpid():
@@ -686,6 +704,8 @@ def _cg_dirs(paths):
 
 
 def scope_state(paths=None):
+    if IS_MAC:
+        return None
     from . import firewall as fw
     dirs = _cg_dirs(paths)
     def rd(d, f):
@@ -731,6 +751,8 @@ def _cg_write(path, value):
 
 
 def scope_control(action, value=None, paths=None):
+    if IS_MAC:
+        raise ValueError("resource caps are not available on macOS")
     dirs = _cg_dirs(paths)
     if not dirs:
         raise ValueError("no Claude process group is running")
