@@ -43,6 +43,10 @@ struct ContentView: View {
             case .findings: FindingsView()
             case .access: AccessView()
             case .resources: ResourcesView()
+            case .sessions: SessionsView()
+            case .brain: BrainView()
+            case .permissions: PermissionsView()
+            case .protection: ProtectionView()
             default:
                 Text("\(model.page.rawValue) — coming up in the next build.").foregroundStyle(.secondary)
             }
