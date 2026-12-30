@@ -347,7 +347,7 @@ struct ProtectionView: View {
                 Text("Edit rules on the Network page.").font(.caption).foregroundStyle(.secondary)
             }
             Card("Sandbox: hide secret folders from Claude") {
-                Text("Applied at next launch via sandbox-exec (deny read). Claude is denied access instead of seeing an empty folder. Only dirs under your home are covered.")
+                Text("Applied only with `declaude run --sandbox` (sandbox-exec deny read, hidden dirs are unreadable rather than empty). That mode also has to disable Chromium's own sandbox because the two cannot nest; the default guarded launch is proxy-only with Chromium's sandbox on.")
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(hide.keys.sorted(), id: \.self) { dir in
                     HStack(spacing: 8) {
@@ -375,7 +375,7 @@ struct ProtectionView: View {
             }
             Card("Restart Claude inside the guard") {
                 let anyHidden = hide.values.contains { ($0 as? Bool) == true }
-                Text("Ends the running Claude Desktop cleanly (its agent sessions can be resumed), applies queued changes and starts Claude again through the proxy" + (anyHidden ? " inside the sandbox." : "."))
+                Text("Ends the running Claude Desktop cleanly (its agent sessions can be resumed), applies queued changes and starts Claude again through the proxy" + (anyHidden ? " (proxy only; folder hiding is opt-in via declaude run --sandbox)." : "."))
                     .font(.callout).foregroundStyle(.secondary)
                 ActionButton(title: "Restart Claude inside the guard", confirmText: "Restart Claude Desktop now") {
                     let r = await model.perform("/api/restart", ["confirm": true])

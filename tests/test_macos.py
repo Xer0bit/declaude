@@ -26,6 +26,7 @@ def test_build_launch_sandboxed(tmp_path, monkeypatch):
     prof = tmp_path / "conf" / "sandbox-claude.sb"
     assert prof.exists() and (prof.stat().st_mode & 0o777) == 0o600
     assert argv[:3] == ["/usr/bin/sandbox-exec", "-f", str(prof)]
+    assert "--no-sandbox" in argv     # Chromium's own seatbelt sandbox cannot nest inside sandbox-exec
     text = prof.read_text()
     assert "(version 1)" in text and "(allow default)" in text
     assert f'(deny file-read* (subpath "{tmp_path.resolve() / ".aws"}"))' in text
@@ -219,3 +220,30 @@ def test_claude_bin_finds_local_bin_under_launchd_path(tmp_path, monkeypatch):
     c = tmp_path / ".local/bin/claude"; c.parent.mkdir(parents=True); c.write_text("#!/bin/sh\n"); c.chmod(0o755)
     monkeypatch.setattr(G.shutil, "which", lambda n: None)
     assert G.claude_bin() == str(c)
+
+
+def test_cli_run_mac_sandbox_is_opt_in(tmp_path, monkeypatch):
+    import types
+    monkeypatch.setenv("DECLAUDE_HOME", str(tmp_path / "conf"))
+    monkeypatch.setattr(macos, "daemon_up", lambda port: True)
+    monkeypatch.setattr(M, "apply_pending", lambda: {"clear": [], "prefs": []})
+    monkeypatch.setattr(M, "pending", lambda: {"clear": [], "prefs": []})
+    seen = {}
+    class FakeP:
+        def wait(self): return 0
+    def fake_launch(port, hide, sandbox=False, extra_args=(), env_extra=None):
+        seen["sandbox"] = sandbox; seen["hide"] = hide
+        return FakeP()
+    monkeypatch.setattr(macos, "launch", fake_launch)
+    ns = types.SimpleNamespace(proxy_port=8899, hide=None, no_sandbox=False, sandbox=False, args=[])
+    with pytest.raises(SystemExit):
+        cli.cmd_run(ns)
+    assert seen["sandbox"] is False          # default: proxy only, Chromium sandbox stays on
+    ns.sandbox = True
+    with pytest.raises(SystemExit):
+        cli.cmd_run(ns)
+    assert seen["sandbox"] is True           # explicit opt-in still works
+    ns.no_sandbox = True
+    with pytest.raises(SystemExit):
+        cli.cmd_run(ns)
+    assert seen["sandbox"] is False

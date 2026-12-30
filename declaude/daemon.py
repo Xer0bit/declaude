@@ -286,7 +286,8 @@ class Daemon:
         sb = self.policy.snapshot()["sandbox"]
         hide = [d for d, on in sb["hide"].items() if on]
         if IS_MAC:
-            macos.launch(self.proxy_port, hide, sandbox=bool(hide), env_extra=env)
+            # Proxy only by default: sandbox-exec breaks Chromium's own sandbox (Claude renders blank).
+            macos.launch(self.proxy_port, hide, sandbox=False, env_extra=env)
         else:
             sandbox.launch_guarded(self.proxy_port, True, hide, "guarded-host" if sb["hostname"] else None, sb["machine_id"], env_extra=env)
         return {"ok": True, "ended_sessions": sessions, "applied": applied}

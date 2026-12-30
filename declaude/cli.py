@@ -24,7 +24,7 @@ def cmd_run(a):
                      "~/Library/LaunchAgents/dev.declaude.daemon.plist', or run 'declaude serve'.")
         sb = Policy().snapshot()["sandbox"]
         hide = a.hide or [d for d, on in sb["hide"].items() if on]
-        sys.exit(macos.launch(a.proxy_port, hide, sandbox=not a.no_sandbox and bool(hide), extra_args=a.args).wait())
+        sys.exit(macos.launch(a.proxy_port, hide, sandbox=bool(a.sandbox and not a.no_sandbox and hide), extra_args=a.args).wait())
     sb = Policy().snapshot()["sandbox"]
     hide = a.hide or [d for d, on in sb["hide"].items() if on]
     if a.no_firewall or a.user_data_dir:
@@ -46,7 +46,7 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     s = sp.add_parser("serve"); s.add_argument("--ui-port", type=int, default=8898); s.add_argument("--demo", action="store_true", help="serve fictional data (no /proc, no firewall)"); s.set_defaults(f=cmd_serve)
     r = sp.add_parser("run")
-    r.add_argument("--sandbox", action="store_true", help="namespace sandbox: fake machine-id/hostname, hide secret dirs")
+    r.add_argument("--sandbox", action="store_true", help="Linux: namespace sandbox (fake machine-id/hostname, hide secret dirs); macOS: opt-in sandbox-exec folder hiding (disables Chromium's sandbox)")
     r.add_argument("--hide", action="append", help="extra $HOME-relative dir to hide (repeatable)")
     r.add_argument("--fake-hostname", default="guarded-host")
     r.add_argument("--user-data-dir", help="separate Electron profile (testing)")

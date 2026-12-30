@@ -74,8 +74,11 @@ def build_launch(proxy_port, hide_dirs, sandbox, extra_args=()):
         env[k] = url
     env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1,::1"
     env["NODE_USE_ENV_PROXY"] = "1"
-    argv = [str(claude_binary()), f"--proxy-server={url}", "--proxy-bypass-list=<-loopback>", *extra_args]
+    argv = [str(claude_binary())] + (["--no-sandbox"] if sandbox else []) + \
+        [f"--proxy-server={url}", "--proxy-bypass-list=<-loopback>", *extra_args]
     if sandbox:
+        # Chromium's own seatbelt sandbox cannot initialize inside sandbox-exec, so its renderer
+        # sandbox is off in this mode (verified against Claude Desktop 20.3155.2).
         argv = ["/usr/bin/sandbox-exec", "-f", str(write_profile(hide_dirs)), *argv]
     return argv, env
 
