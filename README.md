@@ -3,7 +3,7 @@
 <h1 align="center">DeClaude</h1>
 <p align="center"><b>Anti-spy for Claude Desktop.</b><br>Use Claude Code safely on your Linux desktop.</p>
 
-<p align="center"><img src="docs/screenshots/overview.png" width="860" alt="DeClaude overview"></p>
+<p align="center"><img src="docs/screenshots/overview.png" width="860" alt="DeClaude home: protection status and recommendations"></p>
 
 If you run Claude Desktop and Claude Code all day, you are giving a large process tree your user's full permissions:
 dozens of processes, MCP servers, hooks, a paired browser, your SSH agent, and a steady stream of connections out.
@@ -12,6 +12,20 @@ Linux app, not a browser tab and not another Electron app.
 
 > Independent project. Not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic.
 > DeClaude makes behaviour visible and enforceable on your own machine. It does not claim to prove anyone's intent.
+
+## Find your way around
+
+Open DeClaude and start on **Home**. It says whether Claude is protected and lists what is worth doing, most important first, in plain words. Each card says what its button will change, and you can snooze any of them.
+
+| Section | Tabs | Use it to |
+|---|---|---|
+| **Home** | Overview | See if Claude is protected and follow the recommendations |
+| **Activity** | Usage & limits, Sessions, Processes | See what Claude is doing and what it costs you |
+| **Protect** | Network, Firewall & identity, Ownership & privacy | Block what you do not want, keep your work yours |
+| **Control** | Permissions, Instructions, Extensions | Change what Claude may do and how it behaves |
+| **Audit** | Findings, What Claude can reach, Memory & caches | Look at everything it can touch and keeps |
+
+`Ctrl+1` to `Ctrl+5` jump between sections. Every page has an (i) next to its title that explains it in plain words, and the jargon (bypass mode, MCP, hooks, tokens, output styles) has its own (i). Rarely needed settings sit behind **Show advanced settings** on the Permissions tab.
 
 ## What you get
 
@@ -98,8 +112,9 @@ Ubuntu 26.04, GNOME/Wayland, Claude Desktop 45.8.2:
 
 - Usage: indexed 6.4 GB of real transcripts in 39 s, then 0.04 s per refresh; repeated usage lines for one streamed message are counted once (a naive sum overcounts by more than 2x); limit retries are grouped into one episode.
 - Ownership: the commit guard was tested on real git repositories (strips the trailer and `Generated with` line, runs the repo's own hook afterwards, removes cleanly); MCP add and remove run through the real `claude mcp` CLI under a throwaway HOME.
-- Management layer: 52 tests in all (real files, real signals to a real process, a real `gio trash` round trip). Freeze took a busy loop from 100% to 0% CPU and back; a 25% CPU ceiling held it at 26%; a memory ceiling applied. Cache clears never follow symlinks, and every path-traversal or out-of-tree attempt is refused.
-- UI wiring: a self-test opens every page and clicks every button, switch, dropdown and entry (confirm dialogs auto-accepted, against the demo daemon only) with no errors.
+- Management layer: 67 tests in all (real files, real signals to a real process, a real `gio trash` round trip). Freeze took a busy loop from 100% to 0% CPU and back; a 25% CPU ceiling held it at 26%; a memory ceiling applied. Cache clears never follow symlinks, and every path-traversal or out-of-tree attempt is refused.
+- UI wiring: a self-test opens every page and clicks every button, switch, dropdown and entry (confirm dialogs auto-accepted, demo daemon only), checks that all 24 (i) explanations have real text, then does a **real mouse click through the X server** on an (i) button and checks that the popover opens and Escape closes it. No GTK warnings.
+- Recommendations: 13 tests cover every rule, including that a healthy setup shows nothing, that nothing runs a restart or a change without asking, and that snoozed items stay hidden.
 - Restarted inside the guard and read back from the live process: proxied, fake machine ID, renderers `Seccomp: 2`, cgroup covered by the kernel rule.
 - A shell moved into Claude's real cgroup: direct HTTPS blocked, raw `:5432` blocked, proxied request fine, git over SSH fine; a shell outside the cgroup unaffected.
 - Live traffic from the real app: browser-bridge and Datadog log upload attempts refused; API, claude.ai, MCP hosts, GitHub and npm allowed.

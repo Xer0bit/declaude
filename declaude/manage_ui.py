@@ -1,6 +1,7 @@
 """Management pages: Sessions, Permissions, Brain & caches, and the process / process-group controls."""
 import json, shlex, sys, traceback
 from .ui_common import Adw, Gdk, GLib, Gtk, api, esc, ago, fmt_bytes, fmt_dur, icon_btn, lbl, pill, short, text_btn
+from .help_text import gloss
 
 TIER_PILL = {"cache": ("cache", "info"), "logs": ("logs", "warn"), "privacy": ("privacy", "high"), "history": ("history", "ok")}
 
@@ -23,7 +24,7 @@ class ManageUI:
     def mdo(self, body, ok_msg=None, after=None):
         def done(res):
             self.toast.add_toast(Adw.Toast(title=res.get("note") or ok_msg or "Done"))
-            self.force_mg = True
+            self.force_mg = True; self.wake.set()                 # refresh right away instead of waiting out the poll sleep
             if after:
                 after(res)
         self.post("/api/manage", body, done)
@@ -47,10 +48,15 @@ class ManageUI:
     def update_manage(self, mg):
         self.mg = mg
         fns = [self.update_sessions, self.update_permissions, self.update_brain, self.update_scope_controls]
-        fns += [getattr(self, n) for n in ("update_usage", "update_instructions", "update_extensions", "update_ownership") if hasattr(self, n)]
+        fns += [getattr(self, n) for n in ("update_recs", "update_usage", "update_instructions", "update_extensions", "update_ownership") if hasattr(self, n)]
+        import os, time as _t
+        prof = os.environ.get("DC_PROFILE")
         for fn in fns:
             try:
+                t0 = _t.perf_counter()
                 fn(mg)
+                if prof:
+                    print(f"[profile] {fn.__name__:<24} {(_t.perf_counter() - t0) * 1000:7.1f} ms", file=sys.stderr, flush=True)
             except Exception:
                 print(f"[declaude] {fn.__name__} failed:\n{traceback.format_exc()}", file=sys.stderr, flush=True)
 
@@ -121,11 +127,14 @@ class ManageUI:
     def update_permissions(self, mg):
         D, S = mg["desktop"], mg["settings"]
         mcp = sorted({m["name"] for m in (self.data["access"]["mcp"] if self.data and self.data.get("access") else [])})
-        key = (D, {k: v for k, v in S.items() if k != "backups"}, S["backups"][:1], mg["project_rules"], mg["pending"], mcp, mg["running"])
+        key = (D, {k: v for k, v in S.items() if k != "backups"}, S["backups"][:1], mg["project_rules"], mg["pending"], mcp, mg["running"], self.advanced)
         if not self.changed("perms", key):
             return
         b = self.pages["permissions"]; self.clear(b)
-        b.append(lbl("The permissions Claude holds, in one place, editable. Claude Code rules apply immediately and every edit makes a backup you can undo. Claude Desktop's own settings are queued, because the app rewrites that file while it runs.", "sub", wrap=True))
+        b.append(lbl("What Claude may do without asking you. Claude Code rules apply at once and every edit can be undone. Claude Desktop's own settings wait for a restart, because the app rewrites that file while it runs.", "sub", wrap=True))
+        tg = Adw.PreferencesGroup()
+        sw = Adw.SwitchRow(title="Show advanced settings", subtitle="Individual rules, per-server switches, per-project approvals and folder lists. Most people never need these."); sw.set_active(self.advanced)
+        sw.connect("notify::active", lambda r, _: r.get_active() != self.advanced and self.set_advanced(r.get_active())); tg.add(sw); b.append(tg)
         pend = mg["pending"]
         if pend["prefs"] or pend["clear"]:
             pg = Adw.PreferencesGroup(title="WAITING FOR THE NEXT RESTART")
@@ -134,12 +143,12 @@ class ManageUI:
 
         # ---- Claude Desktop internal
         g = Adw.PreferencesGroup(title="CLAUDE DESKTOP: INTERNAL PERMISSIONS", description="Stored in Claude Desktop's own config. " + ("Claude is running, so changes are queued." if mg["running"] else "Claude is closed, so changes apply now."))
-        r = Adw.ActionRow(title="Bypass-permissions mode", subtitle="Your account has opted in to letting agents skip approval prompts." if D["bypass_opted_in"] else "Not opted in.", subtitle_lines=3)
+        r = Adw.ActionRow(title="Agents can skip approval prompts", subtitle="Your account has opted in to letting agents skip approval prompts." if D["bypass_opted_in"] else "Not opted in.", subtitle_lines=3)
         r.add_suffix(pill("opted in" if D["bypass_opted_in"] else "off", "high" if D["bypass_opted_in"] else "ok"))
         if D["bypass_opted_in"]:
             r.add_suffix(text_btn("Revoke", lambda: self.confirm("Revoke bypass-permissions opt-in?", "Agents started from Claude Desktop will no longer be able to skip approval prompts. You can opt in again in Claude.", "Revoke",
                                                                   lambda: self.mdo({"a": "pref", "op": {"revoke_bypass": True}}), destructive=False), "suggested-action"))
-        g.add(r)
+        r.add_suffix(gloss("bypass")); g.add(r)
         if D["browser_paired"]:
             r = Adw.ActionRow(title="Browser extension pairing", subtitle=esc(f"Paired with '{D['browser_paired']}'. Claude can act in that browser."), subtitle_lines=2)
             r.add_suffix(pill("paired", "high")); r.add_suffix(text_btn("Unpair", lambda: self.confirm("Unpair the browser?", "Claude will lose its link to your browser extension.", "Unpair",
@@ -153,6 +162,7 @@ class ManageUI:
             g.add(sw)
         if D.get("remote_device"):
             g.add(Adw.ActionRow(title="Remote-control device", subtitle=esc(f"Registered as '{D['remote_device']}'. Folders below control what remote sessions may reach.")))
+        lg_ = Adw.PreferencesGroup(title="CLAUDE DESKTOP: ORIGINS AND FOLDERS", description="Websites the preview browser may use and folders remote sessions may reach.")
         for k, items in D["lists"].items():
             ex = Adw.ExpanderRow(title=esc({"launchPreviewAllowedOrigins": "Preview browser: allowed origins", "launchPreviewLocalNetworkAccessOrigins": "Preview browser: may reach your local network",
                                             "remoteControlExcludedFolders": "Remote control: excluded folders", "remoteControlPinnedFolders": "Remote control: pinned folders"}.get(k, k)), subtitle=f"{len(items)} entr{'y' if len(items) == 1 else 'ies'}")
@@ -160,14 +170,14 @@ class ManageUI:
                 row = Adw.ActionRow(title=esc(short(it)))
                 row.add_suffix(icon_btn("list-remove-symbolic", "Remove", lambda k=k, it=it: self.mdo({"a": "pref", "op": {"list_remove": k, "item": it}})))
                 ex.add_row(row)
-            g.add(ex)
+            lg_.add(ex)
         b.append(g)
 
         # ---- Claude Code rules
         cg = Adw.PreferencesGroup(title="CLAUDE CODE: PERMISSION RULES", description=f"Global rules in {short(S['path'])}. Applied immediately; new sessions are guaranteed to pick them up.")
         mode = Adw.ComboRow(title="Default permission mode", subtitle="How agents ask before acting. Bypass mode is deliberately not offered here.", model=Gtk.StringList.new(["default (ask)", "acceptEdits", "plan"]))
         modes = ["default", "acceptEdits", "plan"]; mode.set_selected(modes.index(S["defaultMode"]) if S["defaultMode"] in modes else 0)
-        mode.connect("notify::selected", lambda r, _: modes[r.get_selected()] != S["defaultMode"] and self.mdo({"a": "settings", "op": {"op": "default_mode", "mode": modes[r.get_selected()]}}))
+        mode.add_suffix(gloss("mode")); mode.connect("notify::selected", lambda r, _: modes[r.get_selected()] != S["defaultMode"] and self.mdo({"a": "settings", "op": {"op": "default_mode", "mode": modes[r.get_selected()]}}))
         cg.add(mode)
         for title, sub, flag, val in (("Block bypass-permissions mode", "Even if Claude Desktop offers it, agents can never skip approval prompts.", "bypass_disabled", S["bypass_disabled"]),
                                       ("Disable all hooks", "Stops every auto-run shell command (PreToolUse, PostToolUse, Stop, ...).", "hooks_disabled", S["hooks_disabled"])):
@@ -194,7 +204,7 @@ class ManageUI:
             ex.add_row(add); rg.add(ex)
         undo = Adw.ActionRow(title="Undo the last change", subtitle=esc("Restores " + short(S["backups"][0]) if S["backups"] else "No backup yet"))
         undo.add_suffix(text_btn("Undo", lambda: self.mdo({"a": "settings_undo"}, "Previous settings restored")))
-        undo.set_sensitive(bool(S["backups"])); rg.add(undo); b.append(rg)
+        undo.set_sensitive(bool(S["backups"])); rg.add(undo); adv = [lg_, rg]
 
         if mcp:
             mg_ = Adw.PreferencesGroup(title="MCP SERVERS", description="Turn a server off and Claude Code refuses to start or use it.")
@@ -203,7 +213,7 @@ class ManageUI:
                 sw = Adw.SwitchRow(title=esc(n), subtitle="Blocked" if denied else "Allowed"); sw.set_active(not denied)
                 sw.connect("notify::active", lambda row, _, n=n, cur=not denied: row.get_active() != cur and self.mdo({"a": "settings", "op": {"op": "deny_mcp", "name": n, "value": not row.get_active()}}))
                 mg_.add(sw)
-            b.append(mg_)
+            adv.append(mg_)
         for pr_ in mg["project_rules"]:
             ex = Adw.ExpanderRow(title=esc(f"{short(pr_['cwd'])}/.claude/{pr_['file']}"), subtitle=f"{len(pr_['allow'])} pre-approved tools")
             for rule in pr_["allow"]:
@@ -211,8 +221,10 @@ class ManageUI:
                 row.add_suffix(icon_btn("list-remove-symbolic", "Revoke", lambda pr_=pr_, rule=rule: self.mdo({"a": "settings", "cwd": pr_["cwd"], "op": {"op": "remove_rule", "list": "allow", "rule": rule}})))
                 ex.add_row(row)
             if pr_ is mg["project_rules"][0]:
-                pgp = Adw.PreferencesGroup(title="PRE-APPROVED IN PROJECTS", description="Tools agents may use without asking, per project. Revoke any of them."); b.append(pgp)
+                pgp = Adw.PreferencesGroup(title="PRE-APPROVED IN PROJECTS", description="Tools agents may use without asking, per project. Revoke any of them."); adv.append(pgp)
             pgp.add(ex)
+        if self.advanced:
+            for grp in adv: b.append(grp)
 
     # ------------------------------------------------------------------ BRAIN & CACHES
     def update_brain(self, mg):
@@ -291,23 +303,23 @@ class ManageUI:
         if not self.changed("scope", key) or not hasattr(self, "ctl_box"):
             return
         self.clear(self.ctl_box)
-        g = Adw.PreferencesGroup(title="CLAUDE'S PROCESS GROUP", description="Limits and controls for everything Claude runs, as one unit." if sc else "Claude is not running.")
+        g = Adw.PreferencesGroup(title="EVERYTHING CLAUDE RUNS", description="Limits and controls for all of Claude at once." if sc else "Claude is not running.")
         if sc:
-            hold = Adw.ActionRow(title="Holds right now", subtitle=f"{sc['memory_current']/1e9:.1f} GB of memory (including cache) across {sc['pids']} processes")
+            hold = Adw.ActionRow(title="Using right now", subtitle=f"{sc['memory_current']/1e9:.1f} GB of memory (including cache) across {sc['pids']} programs")
             g.add(hold)
             fz = Adw.SwitchRow(title="Freeze everything", subtitle="Stops every Claude process instantly with nothing lost. Switch off to continue exactly where it was.")
-            fz.set_active(bool(sc["frozen"]))
+            fz.add_suffix(gloss("freeze")); fz.set_active(bool(sc["frozen"]))
             fz.connect("notify::active", lambda r, _: r.get_active() != bool(sc["frozen"]) and self.mdo({"a": "scope", "action": "freeze" if r.get_active() else "thaw"}, "Frozen" if r.get_active() else "Resumed"))
             g.add(fz)
             mem = Adw.ComboRow(title="Memory ceiling", subtitle="Past this, Claude is slowed and made to give memory back. Nothing is killed.", model=Gtk.StringList.new(["No ceiling", "4 GB", "6 GB", "8 GB", "12 GB"]))
-            vals = [None, 4, 6, 8, 12]; cur = sc.get("memory_high"); mem.set_selected(vals.index(round(cur / 2**30)) if cur and round(cur / 2**30) in vals else 0)
+            mem.add_suffix(gloss("memcap")); vals = [None, 4, 6, 8, 12]; cur = sc.get("memory_high"); mem.set_selected(vals.index(round(cur / 2**30)) if cur and round(cur / 2**30) in vals else 0)
             mem.connect("notify::selected", lambda r, _: self.mdo({"a": "scope", "action": "memory_high", "value": (vals[r.get_selected()] or 0) * 2**30}, "Memory ceiling updated"))
             g.add(mem)
             cpu = Adw.ComboRow(title="CPU ceiling", subtitle="Total CPU all of Claude may use (100% = one core). Needs administrator rights.", model=Gtk.StringList.new(["No ceiling", "100%", "200%", "400%", "800%"]))
-            cv = [None, 100, 200, 400, 800]; cc = sc.get("cpu_percent"); cpu.set_selected(cv.index(cc) if cc in cv else 0)
+            cpu.add_suffix(gloss("cpucap")); cv = [None, 100, 200, 400, 800]; cc = sc.get("cpu_percent"); cpu.set_selected(cv.index(cc) if cc in cv else 0)
             cpu.connect("notify::selected", lambda r, _: self.mdo({"a": "scope", "action": "cpu_max", "value": cv[r.get_selected()] or 0}, "CPU ceiling updated"))
             g.add(cpu)
-        orow = Adw.ActionRow(title="Leftover MCP servers", subtitle=(f"{len(orphans)} tool servers whose session is gone: " + ", ".join(str(o['pid']) for o in orphans[:6])) if orphans else "None. Every MCP server still belongs to a live session.")
+        orow = Adw.ActionRow(title="Leftover tool servers", subtitle=(f"{len(orphans)} tool server{'s' if len(orphans) != 1 else ''} whose session is gone: " + ", ".join(str(o['pid']) for o in orphans[:6])) if orphans else "None. Every MCP server still belongs to a live session.")
         if orphans:
             orow.add_suffix(text_btn("End them", lambda: self.confirm(f"End {len(orphans)} leftover MCP servers?", "Their session no longer exists, so nothing is using them.", "End them", lambda: self.mdo({"a": "orphans_term"}, "Leftovers ended"))))
         g.add(orow)

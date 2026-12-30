@@ -2,6 +2,7 @@
 import shlex, sys, time, traceback
 from .ui_common import Adw, Gdk, Gio, GLib, Graphene, Gtk, api, esc, ago, fmt_bytes, icon_btn, lbl, pill, short, text_btn, tile
 from .usage import pretty_limit
+from .help_text import gloss
 
 TERMS = {"Consumer terms": "https://www.anthropic.com/legal/consumer-terms", "Commercial terms": "https://www.anthropic.com/legal/commercial-terms"}
 
@@ -113,12 +114,12 @@ class GovUI:
             w = U["windows"][k]
             fb.append(tile(name, fmt_tok(w["fresh"]), f"{w['messages']:,} messages · {fmt_tok(w['output'])} written"))
         b.append(fb)
-        b.append(lbl("Fresh tokens are input, output and newly cached text. Re-reading cached context is far cheaper, so it is counted separately: "
-                     f"{fmt_tok(U['windows']['7d']['cache_read'])} cache reads in the last 7 days.", "sub", wrap=True))
-        b.append(lbl("TOKENS PER DAY · LAST 30 DAYS · RED = A LIMIT HIT", "section"))
+        row = Gtk.Box(spacing=6); row.append(lbl("Numbers show new work. Re-reading earlier conversation is far cheaper, so it is counted separately: "
+                                                  f"{fmt_tok(U['windows']['7d']['cache_read'])} re-reads in the last 7 days.", "sub", wrap=True)); row.append(gloss("tokens")); b.append(row)
+        b.append(lbl("WORK PER DAY · LAST 30 DAYS · RED = YOU HIT A LIMIT", "section"))
         bars = DayBars(); bars.set_days(U["daily"]); b.append(bars)
         top = max(U["daily"], key=lambda d: d["fresh"])
-        b.append(lbl(f"Busiest day: {top['day']} with {fmt_tok(top['fresh'])} fresh tokens across {top['messages']:,} messages.", "sub"))
+        b.append(lbl(f"Busiest day: {top['day']}, {fmt_tok(top['fresh'])} tokens of new work across {top['messages']:,} messages.", "sub"))
         mg_ = Adw.PreferencesGroup(title="BY MODEL · 30 DAYS")
         tot = sum(m["fresh"] for m in U["models"]) or 1
         for m in U["models"]:
@@ -171,7 +172,7 @@ class GovUI:
         b.append(pg)
         sg = Adw.PreferencesGroup(title="SYSTEM PROMPT STYLE", description="An output style is a saved layer of instructions that changes Claude's role, tone and format. It takes effect on the next message.")
         names = ["default"] + [x for x in S["builtin"] if x != "default"] + [x["name"] for x in S["list"]]
-        cb = Adw.ComboRow(title="Active style", model=Gtk.StringList.new(names)); cb.set_selected(names.index(S["active"]) if S["active"] in names else 0)
+        cb = Adw.ComboRow(title="Active style", model=Gtk.StringList.new(names)); cb.add_suffix(gloss("style")); cb.set_selected(names.index(S["active"]) if S["active"] in names else 0)
         cb.connect("notify::selected", lambda r, _: names[r.get_selected()] != S["active"] and self.gdo("style_active", "Style changed", name=names[r.get_selected()])); sg.add(cb)
         for st in S["list"]:
             r = Adw.ActionRow(title=esc(st["name"]), subtitle=esc(st["description"] or st["body"][:90]), subtitle_lines=2)
@@ -232,7 +233,7 @@ class GovUI:
                                                                                                                     lambda: self.gdo("mcp_remove", "Server removed", name=m["name"], scope=scope, cwd=m.get("cwd")))))
             mg_.add(r)
         ar = Adw.ActionRow(title="Add an MCP server", subtitle="A local server is a program that runs with your full permissions. Only add ones you trust.")
-        ar.add_suffix(text_btn("Add…", self.mcp_form, "suggested-action")); mg_.add(ar); b.append(mg_)
+        ar.add_suffix(gloss("mcp")); ar.add_suffix(text_btn("Add…", self.mcp_form, "suggested-action")); mg_.add(ar); b.append(mg_)
 
     def mcp_form(self):
         def build():
@@ -274,7 +275,7 @@ class GovUI:
         ag = Adw.PreferencesGroup(title="CREDIT LINES CLAUDE ADDS", description="By default Claude Code adds a Co-Authored-By trailer to commits and a line to pull requests.")
         modes = ["default", "removed", "custom"]
         cb = Adw.ComboRow(title="Attribution", subtitle="Applies to every project unless a project overrides it.", model=Gtk.StringList.new(["Claude's default: add the credit lines", "Remove all attribution", "Use my own text"]))
-        cb.set_selected(modes.index(A["mode"]))
+        cb.add_suffix(gloss("attribution")); cb.set_selected(modes.index(A["mode"]))
         def on_mode(r, _):
             m = modes[r.get_selected()]
             if m == A["mode"]: return
@@ -295,7 +296,7 @@ class GovUI:
             r.add_suffix(text_btn("Remove guard" if r_["hook"] else "Add guard", lambda r_=r_: self.gdo("hook_remove" if r_["hook"] else "hook_install", "Updated", repo=r_["repo"])))
             hg.add(r)
         ga = Adw.ActionRow(title="Guard every repository", subtitle="Installs a commit-msg hook that strips Claude credit from every new commit, and runs your own hook afterwards. `git commit --no-verify` skips hooks.", subtitle_lines=3)
-        ga.add_suffix(text_btn("Guard all", lambda: self.confirm("Guard every repository?", "Adds a small commit-msg hook to each repository's .git/hooks. An existing hook is kept and still runs. You can remove the guard at any time.", "Guard all", lambda: self.gdo("hook_all", "Repositories guarded", enable=True), destructive=False), "suggested-action")); hg.add(ga)
+        ga.add_suffix(gloss("guard")); ga.add_suffix(text_btn("Guard all", lambda: self.confirm("Guard every repository?", "Adds a small commit-msg hook to each repository's .git/hooks. An existing hook is kept and still runs. You can remove the guard at any time.", "Guard all", lambda: self.gdo("hook_all", "Repositories guarded", enable=True), destructive=False), "suggested-action")); hg.add(ga)
         rw = Adw.ActionRow(title="Remove credit from existing history", subtitle="Rewrites history, so it is never done for you. Copy the command and run it on a fresh clone.", subtitle_lines=2)
         rw.add_suffix(text_btn("Copy command", lambda: self.confirm("This rewrites history", "Every collaborator must re-clone and you must force-push. Run it on a fresh clone, not your working copy.", "Copy the command", lambda: self.copy(G["rewrite_cmd"], "Command copied"), destructive=False))); hg.add(rw)
         b.append(hg)
@@ -305,7 +306,7 @@ class GovUI:
             row = Adw.SwitchRow(title=esc(sw_["title"]), subtitle=esc(sw_["desc"]), subtitle_lines=3); row.set_active(bool(sw_["on"]))
             row.connect("notify::active", lambda r, _, sw_=sw_: r.get_active() != bool(sw_["on"]) and self.gdo("switch", "Updated", id=sw_["id"], on=r.get_active())); pgp.add(row)
         days = [None, 7, 14, 30, 60, 90]; ret = Adw.ComboRow(title="Keep transcripts for", subtitle="Claude Code deletes older sessions itself. Shorter means less of your code sitting on disk.", model=Gtk.StringList.new(["Default (30 days)", "7 days", "14 days", "30 days", "60 days", "90 days"]))
-        cur = SW["cleanup_days"]; ret.set_selected(days.index(cur) if cur in days else 0)
+        cur = SW["cleanup_days"]; ret.add_suffix(gloss("retention")); ret.set_selected(days.index(cur) if cur in days else 0)
         ret.connect("notify::selected", lambda r, _: days[r.get_selected()] != cur and self.gdo("cleanup", "Retention updated", days=days[r.get_selected()])); pgp.add(ret)
         b.append(pgp)
 
