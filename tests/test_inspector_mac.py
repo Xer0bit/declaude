@@ -147,9 +147,10 @@ def test_persistence_launchagents(tmp_path, monkeypatch):
     home = tmp_path / "home"; monkeypatch.setattr(IM, "HOME", home)
     _write(home / "Library/LaunchAgents/dev.test.claude.plist", "<plist>claude</plist>")
     _write(home / "Library/LaunchAgents/other.plist", "<plist>other</plist>")
+    _write(home / "Library/LaunchAgents/dev.declaude.daemon.plist", "<plist>declaude</plist>")
     paths = [p["path"] for p in IM.persistence()]
     assert any("dev.test.claude.plist" in p for p in paths)
-    assert all("other.plist" not in p for p in paths)
+    assert all("other.plist" not in p and "dev.declaude" not in p for p in paths)
 
 
 def test_findings_macos_sources(tmp_path, monkeypatch):

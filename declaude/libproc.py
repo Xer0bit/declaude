@@ -40,6 +40,9 @@ if sys.platform == "darwin":
     _libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
     _libc.sysctl.argtypes = [POINTER(c_int), ctypes.c_uint, c_void_p, POINTER(ctypes.c_size_t), c_void_p, ctypes.c_size_t]
     _libc.sysctl.restype = c_int
+    _tb = (c_uint32 * 2)()
+    _libc.mach_timebase_info(_tb)
+    _TICK_NS = _tb[0] / _tb[1]       # rusage CPU times are Mach ticks: 1 ns on Intel, 125/3 ns on Apple Silicon
 else:
     _lib = None
     _libc = None
@@ -128,7 +131,7 @@ def rusage(pid):
     if _lib.proc_pid_rusage(pid, RUSAGE_INFO_V2, buf) != 0:
         return None
     user, system, fp = struct.unpack_from("<QQ40xQ", buf.raw, 16)  # user@16, system@24, phys_footprint@72
-    return user + system, fp
+    return int((user + system) * _TICK_NS), fp
 
 
 def threads(pid):

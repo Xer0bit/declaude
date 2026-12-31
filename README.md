@@ -97,6 +97,11 @@ declaude app                      # or open DeClaude from the application menu
 The window starts its own background service when needed. To start it at every login instead: `systemctl --user enable --now declaude`.
 Check the download against `SHA256SUMS` from the same release.
 
+**macOS app.** Build a DMG with `./scripts/build_dmg.sh` (needs the Swift toolchain), open it and drag DeClaude to Applications.
+It needs macOS 14+ and Python 3.11+. The daemon is inside the app: opening the app starts it when none is running, and it keeps
+running after you quit the app, until you log out. For a login service and the `declaude` command, install from source instead.
+The app is ad-hoc signed, not notarized, so another Mac asks you to approve it in System Settings > Privacy & Security.
+
 **From source** (Linux and macOS):
 
 ```bash

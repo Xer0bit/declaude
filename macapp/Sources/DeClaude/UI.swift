@@ -94,7 +94,7 @@ struct StatCard: View {
             if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(.secondary) }
         }
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
     }
 }
@@ -104,13 +104,15 @@ struct TextSheetItem: Identifiable {
     let title: String
     var text: String
     var editable: Bool = false
-    var onSave: ((String) async -> Void)? = nil
+    /// Returns an error message, or nil when saved.
+    var onSave: ((String) async -> String?)? = nil
 }
 
 struct TextSheet: View {
     @Environment(\.dismiss) private var dismiss
     let item: TextSheetItem
     @State private var text: String
+    @State private var error: String?
 
     init(item: TextSheetItem) {
         self.item = item
@@ -134,13 +136,14 @@ struct TextSheet: View {
                 .frame(minWidth: 640, minHeight: 300)
             }
             HStack {
+                if let error { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
                 Spacer()
                 Button("Close") { dismiss() }
                 if let save = item.onSave {
                     Button("Save") {
                         Task {
-                            await save(text)
-                            dismiss()
+                            error = await save(text)
+                            if error == nil { dismiss() }
                         }
                     }
                     .keyboardShortcut(.defaultAction)

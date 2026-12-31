@@ -99,8 +99,7 @@ struct InstructionsView: View {
                         let r = await model.gov("instructions_read", ["path": globalPath])
                         if let e = r["error"] as? String { model.error = e; return }
                         sheet = TextSheetItem(title: globalPath, text: r.str("text"), editable: true) { text in
-                            let res = await model.gov("instructions_write", ["path": globalPath, "text": text])
-                            if let e = res["error"] as? String { model.error = e }
+                            await model.gov("instructions_write", ["path": globalPath, "text": text])["error"] as? String
                         }
                     }
                     ActionButton(title: "Undo last write", destructive: true, confirmText: "Restore the previous CLAUDE.md") {
@@ -140,8 +139,7 @@ struct InstructionsView: View {
                             let r = await model.gov("instructions_read", ["path": p.str("path")])
                             if let e = r["error"] as? String { model.error = e; return }
                             sheet = TextSheetItem(title: p.str("path"), text: r.str("text"), editable: true) { text in
-                                let res = await model.gov("instructions_write", ["path": p.str("path"), "text": text])
-                                if let e = res["error"] as? String { model.error = e }
+                                await model.gov("instructions_write", ["path": p.str("path"), "text": text])["error"] as? String
                             }
                         }
                     }
@@ -221,7 +219,6 @@ struct ExtensionsView: View {
     @State private var command = ""
     @State private var args = ""
     @State private var url = ""
-    @State private var scope = "user"
 
     var body: some View {
         let gov = model.manage.obj("gov")
@@ -290,25 +287,20 @@ struct ExtensionsView: View {
                         Spacer()
                         ActionButton(title: "Remove", destructive: true, confirmText: "Remove MCP server \(m.str("name"))") {
                             let isUser = m.str("scope") == "all projects"
-                            var b: [String: Any] = ["a": "gov", "op": "mcp_remove", "name": m.str("name"), "scope": isUser ? "user" : "project"]
+                            var b: [String: Any] = ["a": "gov", "op": "mcp_remove", "name": m.str("name"), "scope": isUser ? "user" : "local"]
                             if !isUser, m.has("cwd") { b["cwd"] = m.str("cwd") }
                             _ = await model.perform("/api/manage", b)
                         }
                     }
                     Divider()
                 }
-                Text("Add a server (runs Claude's own `claude mcp add`)").font(.caption).foregroundStyle(.secondary)
+                Text("Add a server for all projects (runs Claude's own `claude mcp add`)").font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     TextField("name", text: $name).textFieldStyle(.roundedBorder).frame(width: 140)
                     Picker("", selection: $transport) {
                         Text("stdio").tag("stdio")
                         Text("http").tag("http")
                         Text("sse").tag("sse")
-                    }
-                    .labelsHidden().frame(width: 90)
-                    Picker("", selection: $scope) {
-                        Text("user").tag("user")
-                        Text("project").tag("project")
                     }
                     .labelsHidden().frame(width: 90)
                 }
@@ -321,7 +313,7 @@ struct ExtensionsView: View {
                     TextField("https://host/mcp", text: $url).textFieldStyle(.roundedBorder)
                 }
                 ActionButton(title: "Add MCP server") {
-                    var spec: [String: Any] = ["name": name, "transport": transport, "scope": scope]
+                    var spec: [String: Any] = ["name": name, "transport": transport, "scope": "user"]
                     if transport == "stdio" {
                         spec["command"] = command
                         spec["args"] = args.split(separator: " ").map { String($0) }

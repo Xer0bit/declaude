@@ -43,3 +43,13 @@ def test_import_without_darwin_does_not_load_dylib():
     code = "import sys; sys.platform='linux'; import declaude.libproc as L; assert L._lib is None; print('ok')"
     r = subprocess.run([sys.executable, "-c", code], cwd=repo, capture_output=True, text=True)
     assert r.returncode == 0 and "ok" in r.stdout, r.stderr
+
+
+def test_rusage_cpu_is_nanoseconds():
+    # Apple Silicon reports Mach ticks (24 MHz), not nanoseconds: compare with the kernel's own accounting
+    import resource, time
+    end = time.process_time() + 0.3
+    while time.process_time() < end:
+        pass
+    ru = resource.getrusage(resource.RUSAGE_SELF)
+    assert libproc.rusage(os.getpid())[0] / 1e9 == pytest.approx(ru.ru_utime + ru.ru_stime, rel=0.2)

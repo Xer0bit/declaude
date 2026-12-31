@@ -22,6 +22,7 @@ struct OverviewView: View {
                 StatCard(title: "CPU", value: String(format: "%.1f%%", snap.num("total_cpu") ?? 0))
                 StatCard(title: "Memory", value: String(format: "%.0f MB", snap.num("total_pss_mb") ?? 0), sub: "phys_footprint")
             }
+            .fixedSize(horizontal: false, vertical: true)
             Card("Guard") {
                 if guardSt.bool("running") {
                     GuardRow(label: "Proxied via the local guard proxy", ok: guardSt.bool("proxied"))
@@ -325,7 +326,7 @@ struct ResourcesView: View {
                 Card("Leftover MCP servers") {
                     ForEach(Array(orphans.enumerated()), id: \.offset) { pair in
                         HStack {
-                            Text("pid \(pair.element.int("pid"))").font(.callout.monospaced())
+                            Text(verbatim: "pid \(pair.element.int("pid"))").font(.callout.monospaced())
                             Text(pair.element.str("cmd")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             Spacer()
                         }
@@ -359,7 +360,7 @@ struct ProcRow: View {
         let pid = p.int("pid")
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
-                Text("pid \(pid)").font(.callout.monospaced()).frame(width: 90, alignment: .leading)
+                Text(verbatim: "pid \(pid)").font(.callout.monospaced()).frame(width: 90, alignment: .leading)
                 Text(String(format: "%.1f%%", p.num("cpu") ?? 0)).font(.caption.monospacedDigit()).frame(width: 60, alignment: .trailing)
                 Text(String(format: "%.0f MB", p.num("pss_mb") ?? 0)).font(.caption.monospacedDigit()).frame(width: 80, alignment: .trailing)
                 Text("\(p.int("threads")) thr").font(.caption).foregroundStyle(.secondary).frame(width: 60, alignment: .trailing)

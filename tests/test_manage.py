@@ -243,3 +243,16 @@ def test_backups_are_per_file_not_per_filename(env):
     M.settings_undo(cwd=str(a))
     assert json.loads((a / ".claude" / "settings.local.json").read_text()) == {"marker": "A0"}   # A got A's own backup
     assert "Bash(b:*)" in json.loads((b / ".claude" / "settings.local.json").read_text())["permissions"]["deny"]   # B untouched
+
+
+def test_broken_config_is_never_overwritten(env):
+    s, d = env.ch / "settings.json", env.dh / "claude_desktop_config.json"
+    for p in (s, d):
+        p.write_text('{"keep": 1, oops')
+    with pytest.raises(ValueError):
+        M.settings_apply({"op": "default_mode", "mode": "plan"})
+    with pytest.raises(ValueError):
+        M.edit_settings(lambda x: x.update(a=1))
+    with pytest.raises(ValueError):
+        M.apply_pref({"set": "coworkWebSearchEnabled", "value": False})
+    assert s.read_text() == d.read_text() == '{"keep": 1, oops'

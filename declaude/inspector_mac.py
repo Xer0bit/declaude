@@ -295,6 +295,8 @@ def persistence():
     out = []
     for p in glob.glob(str(HOME / "Library" / "LaunchAgents" / "*.plist")):
         name = os.path.basename(p)
+        if name.startswith("dev.declaude."):
+            continue                       # our own daemon, not Claude's
         if "claude" in name.lower() or "anthropic" in name.lower() or re.search(r"claude|anthropic", _read(p), re.I):
             out.append({"kind": "launchd agent", "path": p.replace(str(HOME), "~")})
     return out

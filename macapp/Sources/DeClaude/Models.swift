@@ -9,7 +9,7 @@ extension String {
 extension Dictionary where Key == String, Value == Any {
     func str(_ k: String) -> String {
         if let v = self[k] as? String { return v }
-        if let v = self[k] { return "\(v)" }
+        if let v = self[k], !(v is NSNull) { return "\(v)" }
         return ""
     }
     func num(_ k: String) -> Double? {
