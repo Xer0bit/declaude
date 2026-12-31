@@ -13,7 +13,11 @@ struct ContentView: View {
         } detail: {
             VStack(spacing: 0) {
                 if !model.reachable && !model.loading {
-                    Banner(text: "Daemon unreachable at \(model.api.baseURL.absoluteString). Start it with: declaude serve", color: .orange)
+                    if model.starting {
+                        Banner(text: "Starting the DeClaude daemon...", color: .blue)
+                    } else {
+                        Banner(text: "Daemon unreachable at \(model.api.baseURL.absoluteString).", color: .orange, button: "Start daemon") { model.startDaemon() }
+                    }
                 }
                 if let e = model.error {
                     Banner(text: e, color: .red) { model.error = nil }
@@ -59,15 +63,16 @@ struct ContentView: View {
 struct Banner: View {
     let text: String
     let color: Color
-    var dismiss: (() -> Void)? = nil
+    var button = "Dismiss"
+    var action: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(color)
             Text(text).font(.callout).lineLimit(3).textSelection(.enabled)
             Spacer()
-            if let dismiss {
-                Button("Dismiss") { dismiss() }.controlSize(.small)
+            if let action {
+                Button(button) { action() }.controlSize(.small)
             }
         }
         .padding(.horizontal, 14)

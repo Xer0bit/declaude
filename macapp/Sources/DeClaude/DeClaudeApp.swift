@@ -60,15 +60,49 @@ final class AppModel: ObservableObject {
     @Published var error: String?
     @Published var message: String?
     let api = APIClient()
+    @Published var starting = false
     private var loop: Task<Void, Never>?
+    private var daemon: Process?
 
     func start() {
         guard loop == nil else { return }
         loop = Task { [weak self] in
+            await self?.refresh()
+            // An explicit DECLAUDE_API means the user runs their own daemon.
+            if self?.reachable == false, ProcessInfo.processInfo.environment["DECLAUDE_API"] == nil { self?.startDaemon() }
             while !Task.isCancelled {
                 await self?.refresh()
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
+        }
+    }
+
+    /// Run the bundled daemon. It keeps running after the app quits: a guarded Claude has no network without its proxy.
+    func startDaemon() {
+        guard daemon?.isRunning != true else { return }
+        guard let script = Bundle.main.url(forResource: "start-daemon", withExtension: "sh") else {
+            error = "This build has no bundled daemon. Start it with: declaude serve"
+            return
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = [script.path]
+        p.terminationHandler = { [weak self] p in
+            let code = p.terminationStatus
+            Task { @MainActor in
+                self?.starting = false
+                self?.error = code == 3
+                    ? "DeClaude needs Python 3.11 or later. Install it from python.org, then press Start daemon."
+                    : "The daemon stopped (exit \(code)). Details: ~/.config/declaude/daemon.log"
+            }
+        }
+        do {
+            try p.run()
+            daemon = p
+            starting = true
+            error = nil
+        } catch let err {
+            error = "Could not start the daemon: \(err.localizedDescription)"
         }
     }
 
@@ -82,6 +116,7 @@ final class AppModel: ObservableObject {
             inspect = iv as? JSON ?? [:]
             manage = mv as? JSON ?? [:]
             reachable = true
+            starting = false
         } catch {
             reachable = false
         }

@@ -11,5 +11,14 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 mv "$REPO/macapp/build/DeClaude" "$APP/Contents/MacOS/DeClaude"
 cp "$REPO/macapp/Info.plist" "$APP/Contents/Info.plist"
+mkdir "$APP/Contents/Resources/declaude"
+cp "$REPO"/declaude/*.py "$APP/Contents/Resources/declaude/"
+cp "$REPO/macapp/start-daemon.sh" "$APP/Contents/Resources/"
+# The logo fills its canvas; macOS icons keep a margin, or they look oversized in the Dock.
+ICON="$REPO/macapp/build/icon.png"
+sips -z 412 412 "$REPO/assets/icon-512.png" --out "$ICON" >/dev/null
+sips -p 512 512 "$ICON" >/dev/null
+sips -s format icns "$ICON" --out "$APP/Contents/Resources/AppIcon.icns" >/dev/null
+rm "$ICON"
 codesign --force --sign - "$APP" >/dev/null
 echo "$APP"
