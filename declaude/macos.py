@@ -123,7 +123,7 @@ def _hide_paths(hide_dirs):
             rp = (home / rel).resolve()
         except OSError:
             continue
-        if rp == home or not rp.is_relative_to(home) or not rp.is_dir():
+        if rp == home or not rp.is_relative_to(home) or not rp.exists():
             continue
         out.append(rp)
     return out

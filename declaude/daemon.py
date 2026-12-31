@@ -1,5 +1,5 @@
 """The guard daemon: proxy + policy + event bus + inspector sampler + firewall control, behind one local API."""
-import asyncio, json, os, signal, sys, threading, time
+import asyncio, json, os, signal, sys, tempfile, threading, time
 from pathlib import Path
 from .policy import Policy, CONF_DIR
 from .events import Bus
@@ -20,7 +20,9 @@ class Daemon:
     def __init__(self, proxy_port=PROXY_PORT, ui_port=UI_PORT, demo=False):
         self.demo = demo
         self.proxy_port, self.ui_port = proxy_port, ui_port
-        self.policy, self.bus = Policy(), Bus()
+        # demo clicks must not change the real rules
+        self.policy = Policy(Path(tempfile.mkdtemp(prefix="declaude-demo-")) / "policy.json") if demo else Policy()
+        self.bus = Bus()
         self.sampler = I.Sampler()
         self.snap = None
         self.access = None

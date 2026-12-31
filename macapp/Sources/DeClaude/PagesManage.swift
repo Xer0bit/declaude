@@ -16,6 +16,7 @@ struct SessionsView: View {
                 StatCard(title: "Transcripts", value: "\(totals.int("sessions"))", sub: fmtBytes(totals.num("bytes") ?? 0))
                 StatCard(title: "Projects", value: "\(totals.int("projects"))")
             }
+            .fixedSize(horizontal: false, vertical: true)
             Card("Live sessions") {
                 if active.isEmpty { Text("No live agent sessions.").foregroundStyle(.secondary) }
                 ForEach(Array(active.enumerated()), id: \.offset) { pair in
@@ -52,10 +53,12 @@ struct SessionsView: View {
                     Spacer()
                     ActionButton(title: "Preview deletion") {
                         let r = await model.manageAction(["a": "trash_old", "days": days, "dry_run": true])
+                        if r.has("error") { return }
                         model.message = "Would trash \(r.int("files")) files (\(fmtBytes(r.num("bytes") ?? 0)))."
                     }
                     ActionButton(title: "Trash old transcripts", destructive: true, confirmText: "Move transcripts older than \(days) days to Trash") {
                         let r = await model.manageAction(["a": "trash_old", "days": days, "dry_run": false])
+                        if r.has("error") { return }
                         model.message = "Trashed \(r.int("files")) files (\(fmtBytes(r.num("bytes") ?? 0)))."
                     }
                 }
@@ -348,7 +351,7 @@ struct ProtectionView: View {
             }
             Card("Sandbox: hide secret folders from Claude") {
                 Text("Applied only with `declaude run --sandbox` (sandbox-exec deny read, hidden dirs are unreadable rather than empty). That mode also has to disable Chromium's own sandbox because the two cannot nest; the default guarded launch is proxy-only with Chromium's sandbox on.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(hide.keys.sorted(), id: \.self) { dir in
                     HStack(spacing: 8) {
                         Image(systemName: hide.bool(dir) ? "checkmark.shield.fill" : "shield")
@@ -369,7 +372,7 @@ struct ProtectionView: View {
                 if fw.bool("available") {
                     KV("Status", fw.bool("active") ? "active" : "inactive")
                 } else {
-                    Text("Not available on macOS. \(fw.str("reason")). Without it, apps that ignore the proxy are not blocked at the kernel (needs an Apple Network Extension entitlement).")
+                    Text("Not available on macOS. Without it, apps that ignore the proxy are not blocked at the kernel (needs an Apple Network Extension entitlement).")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }

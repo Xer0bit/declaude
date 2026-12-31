@@ -495,7 +495,7 @@ def desktop_prefs():
 def apply_pref(op):
     """op: {"set": key, "value": bool} | {"revoke_bypass": true} | {"unpair_browser": true} | {"list_remove": key, "item": str}"""
     p = desktop_config_path()
-    cfg = _json(p)
+    cfg = _load_settings(p)
     pf = cfg.setdefault("preferences", {})
     if "set" in op:
         if op["set"] not in PREF_BOOLS or not isinstance(op.get("value"), bool):
@@ -564,7 +564,12 @@ def settings_view():
 
 
 def _load_settings(path):
-    s = _json(path) if Path(path).exists() else {}
+    """Raises on a file that does not parse: treating it as empty would overwrite everything in it."""
+    path = Path(path)
+    try:
+        s = json.loads(path.read_text().strip() or "{}") if path.exists() else {}
+    except ValueError as e:
+        raise ValueError(f"{path.name} is not valid JSON, so it was left unchanged: {e}")
     if not isinstance(s, dict):
         raise ValueError("settings file is not an object")
     return s

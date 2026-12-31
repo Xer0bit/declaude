@@ -357,3 +357,37 @@ def test_cli_run_fake_id_flag(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         cli.cmd_run(ns)
     assert seen["fake"] is None
+
+
+def test_sandbox_profile_hides_plain_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(macos, "HOME", tmp_path)
+    monkeypatch.setattr(macos, "CONF_DIR", tmp_path / "conf")
+    (tmp_path / ".netrc").write_text("secret"); (tmp_path / "other").write_text("fine")
+    prof = str(macos.write_profile([".netrc", ".missing"]))
+    cat = lambda f: subprocess.run(["/usr/bin/sandbox-exec", "-f", prof, "/bin/cat", str(tmp_path / f)], capture_output=True).returncode
+    assert cat(".netrc") != 0 and cat("other") == 0
+
+
+def test_demo_daemon_does_not_write_the_real_policy(tmp_path, monkeypatch):
+    from declaude import policy
+    real = tmp_path / "policy.json"
+    monkeypatch.setattr(policy.Policy.__init__, "__defaults__", (real,))
+    daemon.Daemon(demo=True).policy.set_group("core", "block")
+    assert not real.exists()
+
+
+def test_bundled_daemon_runs_from_a_copy_outside_the_app(tmp_path):
+    root = Path(__file__).resolve().parent.parent
+    res, home = tmp_path / "Resources", tmp_path / "home"
+    (res / "declaude").mkdir(parents=True); (home / ".local/bin").mkdir(parents=True)
+    (res / "declaude/cli.py").write_text("new")
+    (res / "start-daemon.sh").write_text((root / "macapp/start-daemon.sh").read_text())
+    conf = tmp_path / "conf"; (conf / "app/declaude").mkdir(parents=True)
+    (conf / "app/declaude/stale.py").write_text("old"); (conf / "policy.json").write_text("mine")
+    py = home / ".local/bin/python3"
+    py.write_text('#!/bin/sh\n[ "$1" = -c ] && exit 0\necho "$PWD|$*|$__CFBundleIdentifier"\n'); py.chmod(0o755)
+    r = subprocess.run(["/bin/sh", str(res / "start-daemon.sh")],
+                       env={"HOME": str(home), "DECLAUDE_HOME": str(conf), "PATH": "/usr/bin:/bin", "__CFBundleIdentifier": "x"})
+    assert r.returncode == 0
+    assert (conf / "daemon.log").read_text().strip().endswith("conf/app|-m declaude.cli serve|")
+    assert [p.name for p in (conf / "app/declaude").iterdir()] == ["cli.py"] and (conf / "policy.json").read_text() == "mine"
